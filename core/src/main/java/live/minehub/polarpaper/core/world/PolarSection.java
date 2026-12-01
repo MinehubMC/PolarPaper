@@ -4,6 +4,7 @@ import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import live.minehub.polarpaper.core.util.BlockCodec;
 import live.minehub.polarpaper.core.util.PaletteUtil;
 import net.minecraft.core.Holder;
+import net.minecraft.core.IdMap;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -38,6 +39,24 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
                            @Nullable SWMRNibbleArray blockLight, LightContent skyLightContent,
                            @Nullable SWMRNibbleArray skyLight) {
     private static final Logger LOGGER = LoggerFactory.getLogger(PolarSection.class);
+
+    // Strategies hold no per-section state, so every section shares them, as vanilla's do within a level.
+    // Creating them per section kept a copy alive in every loaded section.
+    private static final Strategy<BlockState> BLOCK_STRATEGY = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+    private static volatile @Nullable BiomeStrategy sharedBiomeStrategy;
+
+    private record BiomeStrategy(Registry<Biome> registry, IdMap<Holder<Biome>> ids, Strategy<Holder<Biome>> strategy) {
+    }
+
+    private static BiomeStrategy biomeStrategy(Registry<Biome> registry) {
+        BiomeStrategy cached = sharedBiomeStrategy;
+        if (cached == null || cached.registry() != registry) {
+            IdMap<Holder<Biome>> ids = registry.asHolderIdMap();
+            cached = new BiomeStrategy(registry, ids, Strategy.createForBiomes(ids));
+            sharedBiomeStrategy = cached;
+        }
+        return cached;
+    }
 
     public enum LightContent {
         MISSING, EMPTY, FULL, PRESENT;
@@ -99,10 +118,9 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
 
     public LevelChunkSection createEmptyLevelChunkSection(RegistryAccess registryAccess) {
         Registry<Biome> registry = registryAccess.lookupOrThrow(Registries.BIOME);
-        Strategy<BlockState> blockStrategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
-        PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), blockStrategy, null);
+        PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), BLOCK_STRATEGY, null);
 
-        Strategy<Holder<Biome>> biomeStrategy = Strategy.createForBiomes(registry.asHolderIdMap());
+        Strategy<Holder<Biome>> biomeStrategy = biomeStrategy(registry).strategy();
         Holder.Reference<Biome> orThrow = registry.getOrThrow(Biomes.PLAINS);
         PalettedContainer<Holder<Biome>> biomes = new PalettedContainer<>(orThrow, biomeStrategy, null);
         return new LevelChunkSection(states, biomes);
@@ -137,10 +155,11 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
             biomeHolderPalette[i] = biome;
         }
 
-        Strategy<BlockState> blockStrategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+        Strategy<BlockState> blockStrategy = BLOCK_STRATEGY;
         PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), blockStrategy, materialPalette);
 
-        Strategy<Holder<Biome>> biomeStrategy = Strategy.createForBiomes(registry.asHolderIdMap());
+        BiomeStrategy sharedBiomes = biomeStrategy(registry);
+        Strategy<Holder<Biome>> biomeStrategy = sharedBiomes.strategy();
         PalettedContainer<Holder<Biome>> biomes = new PalettedContainer<>(orThrow, biomeStrategy, biomeHolderPalette);
 
         int bitsPerBlockEntry = Mth.ceillog2(blockPalette.length);
@@ -155,7 +174,7 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
             longBitsPerBiomeEntry = PaletteUtil.getBitsForData(biomePalette.length, biomeData.length, biomeStrategy.entryCount());
         }
 
-        biomes.data = getPalettedContainer(biomeHolderPalette, biomeData, bitsPerBiomeEntry, longBitsPerBiomeEntry, biomeStrategy, registry.asHolderIdMap()::getId);
+        biomes.data = getPalettedContainer(biomeHolderPalette, biomeData, bitsPerBiomeEntry, longBitsPerBiomeEntry, biomeStrategy, sharedBiomes.ids()::getId);
         states.data = getPalettedContainer(materialPalette, blockData, bitsPerBlockEntry, longBitsPerBlockEntry, blockStrategy, Block.BLOCK_STATE_REGISTRY::getId);
 
         try {
