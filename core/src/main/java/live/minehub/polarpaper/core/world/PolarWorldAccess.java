@@ -49,13 +49,24 @@ public interface PolarWorldAccess {
 //    }
 
     /**
-     * Called when a chunk is created, just before it is added to the world.
-     * <br/><br/>
-     * Can be used to initialize the chunk based on saved user data in the world.
+     * Called off the tick/region thread while loading a chunk, allowing expensive deserialization
+     * (such as NBT parsing) to run before {@link #loadChunkData(World, ChunkAccess, Object)} is invoked
+     * on the chunk's tick/region thread.
      *
+     * @param world The Bukkit world being loaded into
+     * @param chunkX Chunk X coordinate
+     * @param chunkZ Chunk Z coordinate
      * @param userData The saved user data, or null if none is present
+     * @return Arbitrary prepared state passed to {@link #loadChunkData(World, ChunkAccess, Object)}
      */
-    default void loadChunkData(World world, ChunkAccess chunk, byte @Nullable [] userData) {
+    default @Nullable Object prepareChunkData(World world, int chunkX, int chunkZ, byte @Nullable [] userData) {
+        return userData;
+    }
+
+    /**
+     * Called on the chunk's tick/region thread after insertion with the result of {@link #prepareChunkData}.
+     */
+    default void loadChunkData(World world, ChunkAccess chunk, @Nullable Object preparedData) {
     }
 
     /**
@@ -77,10 +88,12 @@ public interface PolarWorldAccess {
      * @param chunk The chunk being saved
      * @param blockEntities Block entities in the chunk being saved
      * @param entities Entities in the chunk being saved
+     * @param packedTicks Pending block and fluid ticks snapshotted with the chunk, or null if saving ticks is disabled
      * @param writer A buffer to write user data to save
      */
     default void saveChunkData(ChunkAccess chunk,
                                Map<BlockPos, BlockEntity> blockEntities, Entity[] entities,
+                               ChunkAccess.@Nullable PackedTicks packedTicks,
                                MemorySegmentWriter writer) {
     }
 

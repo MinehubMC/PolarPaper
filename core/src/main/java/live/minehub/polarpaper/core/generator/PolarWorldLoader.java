@@ -1,7 +1,9 @@
 package live.minehub.polarpaper.core.generator;
 
+import ca.spottedleaf.moonrise.patches.chunk_system.level.poi.PoiChunk;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.userdata.WorldUserData;
+import live.minehub.polarpaper.core.util.PoiUtil;
 import live.minehub.polarpaper.core.util.TaskFutures;
 import live.minehub.polarpaper.core.world.NoUnloadLevelChunk;
 import live.minehub.polarpaper.core.world.PolarChunk;
@@ -36,21 +38,27 @@ public class PolarWorldLoader extends PolarGenerator {
         ServerLevel level = ((CraftWorld) world).getHandle();
 
         List<CompletableFuture<Void>> futures = new ArrayList<>();
+        List<NoUnloadLevelChunk> loadedChunks = new ArrayList<>();
 
         for (PolarChunk chunk : polarWorld.chunks()) {
             NoUnloadLevelChunk levelChunk = chunk.createLevelChunk(level);
+            loadedChunks.add(levelChunk);
+            PoiChunk poiChunk = PoiUtil.buildPoiChunk(level, levelChunk);
+            @Nullable Object preparedChunkData = getWorldAccess().prepareChunkData(world, chunk.x(), chunk.z(), chunk.userData());
 
-            futures.add(TaskFutures.runTickThread(getWorldAccess().getPlugin(), () -> {
+            // Has to run on the thread owning the chunk, on Folia that is its region and not the global region
+            futures.add(TaskFutures.runRegion(getWorldAccess().getPlugin(), world, chunk.x(), chunk.z(), () -> {
                 for (PolarChunk.BlockEntity blockEntity : chunk.blockEntities()) {
                     ChunkUtils.addBlockEntity(blockEntity, levelChunk);
                 }
-                ChunkUtils.insertChunk(level, levelChunk);
-                getWorldAccess().loadChunkData(world, levelChunk, chunk.userData());
+                ChunkUtils.insertChunk(level, levelChunk, false, poiChunk);
+                getWorldAccess().loadChunkData(world, levelChunk, preparedChunkData);
                 return null;
             }));
         }
 
-        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .thenCompose(_ -> ChunkUtils.registerTickContainers(getWorldAccess().getPlugin(), level, loadedChunks));
     }
 
 

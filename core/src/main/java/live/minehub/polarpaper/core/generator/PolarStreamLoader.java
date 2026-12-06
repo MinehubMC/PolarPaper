@@ -1,10 +1,13 @@
 package live.minehub.polarpaper.core.generator;
 
+import ca.spottedleaf.moonrise.patches.chunk_system.level.poi.PoiChunk;
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.source.PolarSource;
 import live.minehub.polarpaper.core.userdata.WorldUserData;
+import live.minehub.polarpaper.core.util.HeightmapUtil;
 import live.minehub.polarpaper.core.util.MemorySegmentReader;
+import live.minehub.polarpaper.core.util.PoiUtil;
 import live.minehub.polarpaper.core.util.TaskFutures;
 import live.minehub.polarpaper.core.world.*;
 import net.kyori.adventure.text.Component;
@@ -126,13 +129,16 @@ public class PolarStreamLoader extends PolarGenerator {
 
         List<CompletableFuture<Void>> futures = new ArrayList<>();
         int chunkCount = reader.readVarInt();
+        List<NoUnloadLevelChunk> loadedChunks = new ArrayList<>(chunkCount);
         for (int i = 0; i < chunkCount; i++) {
-            futures.add(readChunk(reader, world, maxSection - minSection + 1));
+            futures.add(readChunk(reader, world, maxSection - minSection + 1, loadedChunks));
         }
-        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+        ServerLevel serverLevel = ((CraftWorld) world).getHandle();
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .thenCompose(_ -> ChunkUtils.registerTickContainers(getWorldAccess().getPlugin(), serverLevel, loadedChunks));
     }
 
-    private CompletableFuture<Void> readChunk(MemorySegmentReader reader, World world, int sectionCount) {
+    private CompletableFuture<Void> readChunk(MemorySegmentReader reader, World world, int sectionCount, List<NoUnloadLevelChunk> loadedChunks) {
         var chunkX = reader.readVarInt();
         var chunkZ = reader.readVarInt();
 
@@ -161,6 +167,7 @@ public class PolarStreamLoader extends PolarGenerator {
         }
 
         NoUnloadLevelChunk newLevelChunk = new NoUnloadLevelChunk(serverLevel, new ChunkPos(chunkX, chunkZ), UpgradeData.EMPTY, new LevelChunkTicks<>(), new LevelChunkTicks<>(), 0L, levelChunkSections, null, null);
+        loadedChunks.add(newLevelChunk);
 
         int blockEntityCount = reader.readVarInt();
         for (int i = 0; i < blockEntityCount; i++) {
@@ -168,9 +175,12 @@ public class PolarStreamLoader extends PolarGenerator {
             ChunkUtils.addBlockEntity(polarBlockEntity, newLevelChunk);
         }
 
-        var heightmaps = PolarReader.readHeightmaps(reader);
+        long[] @Nullable [] rawHeightmaps = PolarReader.readRawHeightmaps(reader);
+        HeightmapUtil.applyRawHeightmaps(newLevelChunk, rawHeightmaps);
+        PoiChunk poiChunk = PoiUtil.buildPoiChunk(serverLevel, newLevelChunk);
 
         byte[] chunkUserData = reader.readByteArray();
+        @Nullable Object preparedChunkData = getWorldAccess().prepareChunkData(world, chunkX, chunkZ, chunkUserData);
 
         boolean finalLightPresent = lightPresent;
 
@@ -183,8 +193,8 @@ public class PolarStreamLoader extends PolarGenerator {
             } else {
                 ChunkUtils.lightChunk(serverLevel, newLevelChunk);
             }
-            ChunkUtils.insertChunk(serverLevel, newLevelChunk);
-            getWorldAccess().loadChunkData(world, newLevelChunk, chunkUserData);
+            ChunkUtils.insertChunk(serverLevel, newLevelChunk, false, poiChunk);
+            getWorldAccess().loadChunkData(world, newLevelChunk, preparedChunkData);
 
             return null;
         });
