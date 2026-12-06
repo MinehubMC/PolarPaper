@@ -16,7 +16,6 @@ import live.minehub.polarpaper.core.util.*;
 import live.minehub.polarpaper.core.world.NoUnloadLevelChunk;
 import live.minehub.polarpaper.core.world.PolarChunk;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
@@ -229,31 +228,37 @@ public class ChunkUtils {
     }
 
     /**
-     * Adds a block entity at chunk relative x, y, z
-     * <p>
-     * Like vanilla chunk loading, the block entity is created from its stored id (the one in the NBT, otherwise
-     * {@code storedId}) with {@link BlockEntity#loadStatic}. This keeps block entities that are not the block's default
-     * one, e.g. the piston block entity of a moving_piston block saved mid-move.
-     * When there is no usable id, the block's own block entity is created and the data loaded into it.
+     * Adds a block entity at chunk relative x, y, z.
+     * Creates it from its stored id (NBT {@code id}, else {@code storedId}) when valid for the block so non-default
+     * block entities (e.g. {@code minecraft:piston} on {@code moving_piston}) are preserved, falling back to the
+     * block's own {@link EntityBlock#newBlockEntity}.
      */
     public static void addBlockEntity(int x, int y, int z, @Nullable String storedId, @Nullable CompoundTag nbt, ChunkAccess chunk) {
         BlockState blockState = chunk.getBlockState(x, y, z);
         BlockPos blockPos = new BlockPos(chunk.locX * 16 + x, y, chunk.locZ * 16 + z);
         CompoundTag data = nbt == null ? new CompoundTag() : nbt;
-        var registryAccess = ((CraftServer) Bukkit.getServer()).getServer().registryAccess();
 
-        String id = data.getString("id").filter(s -> !s.isEmpty()).orElse(storedId);
         BlockEntity blockEntity = null;
-        // "DUMMY" is what vanilla writes for a block entity without data, use the block's own one
+        String id = data.getString("id").filter(s -> !s.isEmpty()).orElse(storedId);
+        // "DUMMY" is what vanilla writes for a block entity without data, fall back to the block's own one
         if (id != null && !id.isEmpty() && !id.equals("DUMMY")) {
-            blockEntity = blockEntityFromId(blockPos, blockState, id, data, registryAccess);
+            Identifier key = Identifier.tryParse(id);
+            BlockEntityType<?> type = key == null ? null : BuiltInRegistries.BLOCK_ENTITY_TYPE.getValue(key);
+            if (type != null && type.isValid(blockState)) {
+                blockEntity = type.create(blockPos, blockState);
+            }
         }
-        if (blockEntity == null) {
-            blockEntity = blockEntityFromBlock(blockPos, blockState, data, registryAccess);
+        if (blockEntity == null && blockState.getBlock() instanceof EntityBlock entityBlock) {
+            blockEntity = entityBlock.newBlockEntity(blockPos, blockState);
         }
         if (blockEntity == null) {
             LOGGER.debug("Skipping block entity {} at {}, block {} has no block entity", id, blockPos, blockState);
             return;
+        }
+
+        var registryAccess = ((CraftServer) Bukkit.getServer()).getServer().registryAccess();
+        try (var problemReporter = new ProblemReporter.ScopedCollector(() -> "addBlockEntity", LOGGER)) {
+            blockEntity.loadWithComponents(TagValueInput.create(problemReporter, registryAccess, data));
         }
 
         if (chunk instanceof LevelChunk levelChunk) {
@@ -262,32 +267,6 @@ public class ChunkUtils {
         } else {
             chunk.blockEntities.put(blockPos, blockEntity);
         }
-    }
-
-    private static @Nullable BlockEntity blockEntityFromId(BlockPos pos, BlockState state, String id, CompoundTag data, HolderLookup.Provider registries) {
-        Identifier key = Identifier.tryParse(id);
-        BlockEntityType<?> type = key == null ? null : BuiltInRegistries.BLOCK_ENTITY_TYPE.getValue(key);
-        // checked here so loadStatic does not log an error for these
-        if (type == null || !type.isValid(state)) return null;
-
-        CompoundTag tag = data;
-        if (!tag.getString("id").map(id::equals).orElse(false)) {
-            tag = data.copy();
-            tag.putString("id", id);
-        }
-        return BlockEntity.loadStatic(pos, state, tag, registries);
-    }
-
-    private static @Nullable BlockEntity blockEntityFromBlock(BlockPos pos, BlockState state, CompoundTag data, HolderLookup.Provider registries) {
-        if (!(state.getBlock() instanceof EntityBlock entityBlock)) return null;
-
-        BlockEntity blockEntity = entityBlock.newBlockEntity(pos, state);
-        if (blockEntity == null) return null;
-
-        try (var problemReporter = new ProblemReporter.ScopedCollector(() -> "addBlockEntity", LOGGER)) {
-            blockEntity.loadWithComponents(TagValueInput.create(problemReporter, registries, data));
-        }
-        return blockEntity;
     }
 
     public static CompletableFuture<Void> insertEmptyChunks(Plugin plugin, ServerLevel level) {
