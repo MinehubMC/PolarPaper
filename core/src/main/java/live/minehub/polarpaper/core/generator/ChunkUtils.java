@@ -4,6 +4,7 @@ import ca.spottedleaf.concurrentutil.lock.ReentrantAreaLock;
 import ca.spottedleaf.concurrentutil.util.ConcurrentUtil;
 import ca.spottedleaf.moonrise.common.util.WorldUtil;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
+import ca.spottedleaf.moonrise.patches.chunk_system.level.poi.PoiChunk;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
@@ -11,8 +12,7 @@ import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightEngine;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface;
 import io.papermc.paper.FeatureHooks;
-import live.minehub.polarpaper.core.util.CoordConversion;
-import live.minehub.polarpaper.core.util.TaskFutures;
+import live.minehub.polarpaper.core.util.*;
 import live.minehub.polarpaper.core.world.NoUnloadLevelChunk;
 import live.minehub.polarpaper.core.world.PolarChunk;
 import net.minecraft.core.BlockPos;
@@ -28,7 +28,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.TagValueInput;
 import org.bukkit.Bukkit;
 import org.bukkit.craftbukkit.CraftServer;
@@ -55,6 +54,7 @@ public class ChunkUtils {
     private static final VarHandle CHUNK_COMPLETIONS_HANDLE;
     private static final VarHandle LAST_CHUNK_COMPLETION_HANDLE;
     private static final VarHandle ENTITY_CHUNK_HANDLE;
+    private static final VarHandle POI_CHUNK_HANDLE;
     private static final VarHandle CHUNK_COMPLETION_ARRAY_HANDLE = ConcurrentUtil.getArrayHandle(NewChunkHolder.ChunkCompletion[].class);
     private static final ChunkStatus[] ALL_STATUSES = ChunkStatus.getStatusList().toArray(new ChunkStatus[0]);
 
@@ -79,12 +79,19 @@ public class ChunkUtils {
             ENTITY_CHUNK_HANDLE = MethodHandles
                     .privateLookupIn(NewChunkHolder.class, MethodHandles.lookup())
                     .findVarHandle(NewChunkHolder.class, "entityChunk", ChunkEntitySlices.class);
+            POI_CHUNK_HANDLE = MethodHandles
+                    .privateLookupIn(NewChunkHolder.class, MethodHandles.lookup())
+                    .findVarHandle(NewChunkHolder.class, "poiChunk", PoiChunk.class);
         } catch (NoSuchFieldException | IllegalAccessException | NoSuchMethodException e) {
             throw new RuntimeException(e);
         }
     }
 
     public static void insertChunk(ServerLevel serverLevel, NoUnloadLevelChunk newLevelChunk) {
+        insertChunk(serverLevel, newLevelChunk, true, null);
+    }
+
+    public static void insertChunk(ServerLevel serverLevel, NoUnloadLevelChunk newLevelChunk, boolean registerTicks, @Nullable PoiChunk poiChunk) {
         newLevelChunk.setLightCorrect(true);
         newLevelChunk.tryMarkSaved();
 
@@ -92,13 +99,20 @@ public class ChunkUtils {
         int chunkZ = newLevelChunk.locZ;
         ChunkTaskScheduler chunkTaskScheduler = serverLevel.moonrise$getChunkTaskScheduler();
         ChunkHolderManager chunkHolderManager = chunkTaskScheduler.chunkHolderManager;
+        PoiChunk resolvedPoiChunk = poiChunk != null ? poiChunk : PoiUtil.buildPoiChunk(serverLevel, newLevelChunk);
 
         // Begin reflection hell :D
         ReentrantAreaLock.Node lock = chunkHolderManager.ticketLockArea.lock(chunkX, chunkZ);
         ReentrantAreaLock.Node lock1 = chunkTaskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
         NewChunkHolder newChunkHolder;
+        boolean attachedPoiChunk = false;
         try {
             newChunkHolder = (NewChunkHolder) GET_OR_CREATE_CHUNK_HOLDER_HANDLE.invokeExact(chunkHolderManager, chunkX, chunkZ);
+            // POI are not stored in polar files, attach the pre-scanned POI chunk
+            if (newChunkHolder.getPoiChunk() == null) {
+                POI_CHUNK_HANDLE.set(newChunkHolder, resolvedPoiChunk);
+                attachedPoiChunk = true;
+            }
         } catch (Throwable e) {
             throw new RuntimeException(e);
         } finally {
@@ -108,6 +122,9 @@ public class ChunkUtils {
 
         newLevelChunk.needsDecoration = false;
         newLevelChunk.mustNotSave = true;
+        // Ensure heightmaps are primed before publishing the chunk (no-op when already loaded/primed off-thread)
+        HeightmapUtil.ensurePrimed(newLevelChunk);
+
         CURRENT_CHUNK_HANDLE.set(newChunkHolder, newLevelChunk);
         CURRENT_GEN_STATUS_HANDLE.set(newChunkHolder, ChunkStatus.FULL);
         newLevelChunk.moonrise$setChunkHolder(newChunkHolder);
@@ -124,19 +141,36 @@ public class ChunkUtils {
             }
         }
 
-        CompletableFuture.runAsync(() -> Heightmap.primeHeightmaps(newLevelChunk, ChunkStatus.FULL.heightmapsAfter()))
-                .exceptionally(e -> {
-                    LOGGER.error("Heightmaps failed to prime", e);
-                    return null;
-                });
-
         newLevelChunk.setFullStatus(() -> FullChunkStatus.ENTITY_TICKING);
         newLevelChunk.runPostLoad();
         newLevelChunk.setLoaded(true);
         newLevelChunk.registerAllBlockEntitiesAfterLevelLoad();
-        newLevelChunk.registerTickContainerInLevel(serverLevel);
+        if (registerTicks) newLevelChunk.registerTickContainerInLevel(serverLevel);
+        if (attachedPoiChunk) {
+            resolvedPoiChunk.load();
+        }
 
         initializeEntityChunk(newChunkHolder);
+    }
+
+    public static CompletableFuture<Void> registerTickContainers(Plugin plugin, ServerLevel level, List<NoUnloadLevelChunk> chunks) {
+        if (chunks.isEmpty()) return CompletableFuture.completedFuture(null);
+        if (!FoliaUtil.isFolia()) {
+            return TaskFutures.runGlobal(plugin, () -> {
+                for (NoUnloadLevelChunk chunk : chunks) {
+                    chunk.registerTickContainerInLevel(level);
+                }
+                return null;
+            });
+        }
+        List<CompletableFuture<Void>> futures = new ArrayList<>(chunks.size());
+        for (NoUnloadLevelChunk chunk : chunks) {
+            futures.add(TaskFutures.runRegion(plugin, level.getWorld(), chunk.locX, chunk.locZ, () -> {
+                chunk.registerTickContainerInLevel(level);
+                return null;
+            }));
+        }
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
     }
 
     public static SWMRNibbleArray[] createNibbleArray(int sectionCount) {

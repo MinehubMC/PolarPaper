@@ -136,7 +136,7 @@ public class PolarReader {
             blockEntities[i] = readBlockEntity(dataConverter, dataVersion, reader);
         }
 
-        var heightmaps = readHeightmaps(reader);
+        var heightmaps = readHeightmaps(reader, sectionCount);
 
         byte[] chunkUserData = reader.readByteArray();
 
@@ -149,9 +149,24 @@ public class PolarReader {
         );
     }
 
-    public static int[] @Nullable [] readHeightmaps(MemorySegmentReader reader) {
+    public static long[] @Nullable [] readRawHeightmaps(MemorySegmentReader reader) {
+        long[][] heightmaps = new long[PolarChunk.MAX_HEIGHTMAPS][];
+        int heightmapMask = reader.readInt();
+        for (int i = 0; i < PolarChunk.MAX_HEIGHTMAPS; i++) {
+            if ((heightmapMask & (1 << i)) == 0)
+                continue;
+
+            heightmaps[i] = reader.readLongArray();
+        }
+        return heightmaps;
+    }
+
+    public static int[] @Nullable [] readHeightmaps(MemorySegmentReader reader, int sectionCount) {
         int[][] heightmaps = new int[PolarChunk.MAX_HEIGHTMAPS][];
         int heightmapMask = reader.readInt();
+        int expectedBits = sectionCount > 0
+                ? PaletteUtil.bitsToRepresent(sectionCount * PolarConstants.CHUNK_SECTION_SIZE)
+                : -1;
         for (int i = 0; i < PolarChunk.MAX_HEIGHTMAPS; i++) {
             if ((heightmapMask & (1 << i)) == 0)
                 continue;
@@ -160,7 +175,9 @@ public class PolarReader {
             if (packed.length == 0) {
                 heightmaps[i] = new int[0];
             } else {
-                int bitsPerEntry = packed.length * 64 / PolarChunk.HEIGHTMAP_SIZE;
+                int bitsPerEntry = expectedBits > 0 && packed.length == PaletteUtil.packedLength(PolarChunk.HEIGHTMAP_SIZE, expectedBits)
+                        ? expectedBits
+                        : packed.length * 64 / PolarChunk.HEIGHTMAP_SIZE;
                 heightmaps[i] = new int[PolarChunk.HEIGHTMAP_SIZE];
                 PaletteUtil.unpack(heightmaps[i], packed, bitsPerEntry);
             }

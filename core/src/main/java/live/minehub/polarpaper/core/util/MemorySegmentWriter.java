@@ -3,6 +3,7 @@ package live.minehub.polarpaper.core.util;
 
 import java.io.DataOutput;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -52,6 +53,18 @@ public class MemorySegmentWriter implements AutoCloseable, DataOutput {
         return getWrittenSegment().toArray(BYTE_BE);
     }
 
+    public void writeTo(OutputStream out, byte[] buffer) throws IOException {
+        long remaining = writeIndex;
+        long offset = 0;
+        while (remaining > 0) {
+            int toCopy = (int) Math.min(remaining, buffer.length);
+            MemorySegment.copy(segment, BYTE_BE, offset, buffer, 0, toCopy);
+            out.write(buffer, 0, toCopy);
+            offset += toCopy;
+            remaining -= toCopy;
+        }
+    }
+
     public MemorySegment getSegment() {
         return segment;
     }
@@ -88,9 +101,9 @@ public class MemorySegmentWriter implements AutoCloseable, DataOutput {
 
     @Override
     public void write(byte[] b, int off, int len) {
-        MemorySegment srcSegment = MemorySegment.ofArray(b);
+        if (len == 0) return;
         ensureWritable(len);
-        MemorySegment.copy(srcSegment, off, this.segment, this.writeIndex, len);
+        MemorySegment.copy(b, off, this.segment, BYTE_BE, this.writeIndex, len);
         this.writeIndex += len;
     }
 
@@ -220,11 +233,11 @@ public class MemorySegmentWriter implements AutoCloseable, DataOutput {
 
     public void writeLongArray(long[] longs) {
         writeVarInt(longs.length);
-        ensureWritable((long) longs.length * LONG_BE.byteSize());
-        for (long l : longs) {
-            segment.set(LONG_BE, writeIndex, l);
-            writeIndex += LONG_BE.byteSize();
-        }
+        if (longs.length == 0) return;
+        long bytes = (long) longs.length * LONG_BE.byteSize();
+        ensureWritable(bytes);
+        MemorySegment.copy(longs, 0, segment, LONG_BE, writeIndex, longs.length);
+        writeIndex += bytes;
     }
 
     public void writeString(String string) {

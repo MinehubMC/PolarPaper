@@ -5,6 +5,7 @@ import io.papermc.paper.antixray.ChunkPacketBlockController;
 import live.minehub.polarpaper.core.util.BlockCodec;
 import live.minehub.polarpaper.core.util.PaletteUtil;
 import net.minecraft.core.Holder;
+import net.minecraft.core.IdMap;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -25,10 +26,9 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.function.ToIntFunction;
 
 /**
@@ -43,6 +43,24 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
                            @Nullable SWMRNibbleArray blockLight, LightContent skyLightContent,
                            @Nullable SWMRNibbleArray skyLight) {
     private static final Logger LOGGER = LoggerFactory.getLogger(PolarSection.class);
+
+    // Strategies hold no per-section state, so every section shares them, as vanilla's do within a level.
+    // Creating them per section kept a copy alive in every loaded section.
+    private static final Strategy<BlockState> BLOCK_STRATEGY = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
+    private static volatile @Nullable BiomeStrategy sharedBiomeStrategy;
+
+    private record BiomeStrategy(Registry<Biome> registry, IdMap<Holder<Biome>> ids, Strategy<Holder<Biome>> strategy) {
+    }
+
+    private static BiomeStrategy biomeStrategy(Registry<Biome> registry) {
+        BiomeStrategy cached = sharedBiomeStrategy;
+        if (cached == null || cached.registry() != registry) {
+            IdMap<Holder<Biome>> ids = registry.asHolderIdMap();
+            cached = new BiomeStrategy(registry, ids, Strategy.createForBiomes(ids));
+            sharedBiomeStrategy = cached;
+        }
+        return cached;
+    }
 
     public enum LightContent {
         MISSING, EMPTY, FULL, PRESENT;
@@ -117,10 +135,9 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
 
     public LevelChunkSection createEmptyLevelChunkSection(RegistryAccess registryAccess, BlockState @Nullable [] presets) {
         Registry<Biome> registry = registryAccess.lookupOrThrow(Registries.BIOME);
-        Strategy<BlockState> blockStrategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
-        PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), blockStrategy, presets);
+        PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), BLOCK_STRATEGY, presets);
 
-        Strategy<Holder<Biome>> biomeStrategy = Strategy.createForBiomes(registry.asHolderIdMap());
+        Strategy<Holder<Biome>> biomeStrategy = biomeStrategy(registry).strategy();
         Holder.Reference<Biome> orThrow = registry.getOrThrow(Biomes.PLAINS);
         PalettedContainer<Holder<Biome>> biomes = new PalettedContainer<>(orThrow, biomeStrategy, null);
         return new LevelChunkSection(states, biomes);
@@ -162,19 +179,22 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
             biomeHolderPalette[i] = biome;
         }
 
-        Strategy<BlockState> blockStrategy = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
-        // Paper's anti-xray reads the preset values with the length of the level's own preset list, so they must be
-        // exactly the level's presets and never the section palette
+        Strategy<BlockState> blockStrategy = BLOCK_STRATEGY;
+        // Paper's anti-xray indexes presetValues by the level's preset list length, so never pass the section palette
         PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), blockStrategy, presets);
 
-        Strategy<Holder<Biome>> biomeStrategy = Strategy.createForBiomes(registry.asHolderIdMap());
+        BiomeStrategy sharedBiomes = biomeStrategy(registry);
+        Strategy<Holder<Biome>> biomeStrategy = sharedBiomes.strategy();
         PalettedContainer<Holder<Biome>> biomes = new PalettedContainer<>(orThrow, biomeStrategy, null);
 
-        int bitsPerBlockEntry = Mth.ceillog2(blockPalette.length);
-        int longBitsPerBlockEntry = bitsPerBlockEntry;
+        int longBitsPerBlockEntry = Mth.ceillog2(blockPalette.length);
         if (blockData != null) {
             longBitsPerBlockEntry = PaletteUtil.getBitsForData(blockPalette.length, blockData.length, blockStrategy.entryCount());
         }
+        if (presets != null && !(materialPalette.length == 1 && materialPalette[0] == Blocks.AIR.defaultBlockState())) {
+            materialPalette = appendPresets(materialPalette, presets);
+        }
+        int bitsPerBlockEntry = Mth.ceillog2(materialPalette.length);
 
         int bitsPerBiomeEntry = Mth.ceillog2(biomePalette.length);
         int longBitsPerBiomeEntry = bitsPerBiomeEntry;
@@ -182,9 +202,8 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
             longBitsPerBiomeEntry = PaletteUtil.getBitsForData(biomePalette.length, biomeData.length, biomeStrategy.entryCount());
         }
 
-        biomes.data = getPalettedContainer(biomeHolderPalette, biomeData, bitsPerBiomeEntry, longBitsPerBiomeEntry, biomeStrategy, registry.asHolderIdMap()::getId);
+        biomes.data = getPalettedContainer(biomeHolderPalette, biomeData, bitsPerBiomeEntry, longBitsPerBiomeEntry, biomeStrategy, sharedBiomes.ids()::getId);
         states.data = getPalettedContainer(materialPalette, blockData, bitsPerBlockEntry, longBitsPerBlockEntry, blockStrategy, Block.BLOCK_STATE_REGISTRY::getId);
-        if (presets != null) addPresets(states, presets);
 
         try {
             return new LevelChunkSection(states, biomes);
@@ -201,37 +220,32 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
     }
 
     /**
-     * Adds the anti-xray presets to the palette of a container whose data was set directly, the same way Paper does when
-     * it reads a section from disk. The chunk packet looks the presets up in the palette without resizing it.
+     * Appends any anti-xray preset states missing from the section palette so chunk packets can look them up without
+     * resizing the palette.
      */
-    private static void addPresets(PalettedContainer<BlockState> states, BlockState[] presets) {
-        Configuration configuration = states.data.configuration();
-        boolean singleValue = configuration instanceof Configuration.Simple simple && simple.factory() == Strategy.SINGLE_VALUE_PALETTE_FACTORY;
-        if (singleValue ? states.data.palette().valueFor(0) == Blocks.AIR.defaultBlockState() : configuration instanceof Configuration.Global) {
-            return;
-        }
-
-        int maxSize = 1 << configuration.bitsInMemory();
-        for (int i = 0; i < presets.length; i++) {
-            Palette<BlockState> palette = states.data.palette();
-            if (palette.getSize() >= maxSize) {
-                Set<BlockState> allValues = new HashSet<>();
-                for (int j = 0; j < palette.getSize(); j++) allValues.add(palette.valueFor(j));
-                allValues.addAll(Arrays.asList(presets));
-                int newBits = Mth.ceillog2(allValues.size());
-                if (newBits > configuration.bitsInMemory()) {
-                    states.onResize(newBits, null); // copies into a bigger palette and adds all presets
-                } else {
-                    for (int j = i; j < presets.length; j++) states.data.palette().idFor(presets[j], states);
+    private static BlockState[] appendPresets(BlockState[] palette, BlockState[] presets) {
+        List<BlockState> extra = null;
+        for (BlockState preset : presets) {
+            boolean present = false;
+            for (BlockState existing : palette) {
+                if (existing == preset) {
+                    present = true;
+                    break;
                 }
-                return;
             }
-            palette.idFor(presets[i], states);
+            if (!present) {
+                if (extra == null) extra = new ArrayList<>(presets.length);
+                if (!extra.contains(preset)) extra.add(preset);
+            }
         }
+        if (extra == null) return palette;
+        BlockState[] combined = Arrays.copyOf(palette, palette.length + extra.size());
+        for (int i = 0; i < extra.size(); i++) combined[palette.length + i] = extra.get(i);
+        return combined;
     }
 
     private static <T> PalettedContainer.Data<T> getPalettedContainer(T[] palette, long @Nullable [] data, int bits, int longBits, Strategy<T> strategy, ToIntFunction<T> globalId) {
-        if (data == null || data.length == 0 || bits == 0) {
+        if (bits == 0) {
             Configuration configuration = PaletteUtil.getConfigurationForBitCount(strategy, 0);
             return new PalettedContainer.Data<>(
                     configuration,
@@ -247,7 +261,16 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
         boolean global = created instanceof GlobalPalette;
 
         long[] packed;
-        if (!global && !configuration.alwaysRepack() && configuration.bitsInMemory() == longBits && data.length == requiredLength) {
+        if (data == null || data.length == 0) {
+            // Section was single-value (all index 0) before anti-xray presets expanded the palette
+            if (global) {
+                int[] unpacked = new int[strategy.entryCount()];
+                Arrays.fill(unpacked, globalId.applyAsInt(palette[0]));
+                packed = PaletteUtil.pack(unpacked, configuration.bitsInMemory());
+            } else {
+                packed = new long[requiredLength];
+            }
+        } else if (!global && !configuration.alwaysRepack() && configuration.bitsInMemory() == longBits && data.length == requiredLength) {
             packed = data.clone();
         } else if (!global && !configuration.alwaysRepack()) {
             // e.g. a block palette with 2-8 entries is stored with 1-3 bits but vanilla always uses 4 in memory

@@ -1,14 +1,13 @@
 package live.minehub.polarpaper.core.generator;
 
+import ca.spottedleaf.moonrise.patches.chunk_system.level.poi.PoiChunk;
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.source.FilePolarSource;
 import live.minehub.polarpaper.core.source.PolarSource;
 import live.minehub.polarpaper.core.source.SlimeFilePolarSource;
 import live.minehub.polarpaper.core.userdata.EntitySerializer;
-import live.minehub.polarpaper.core.util.LightUtil;
-import live.minehub.polarpaper.core.util.MemorySegmentReader;
-import live.minehub.polarpaper.core.util.TaskFutures;
+import live.minehub.polarpaper.core.util.*;
 import live.minehub.polarpaper.core.world.*;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -246,6 +245,9 @@ public class SlimeStreamLoader extends PolarGenerator {
             return CompletableFuture.failedFuture(e);
         }
 
+        HeightmapUtil.primeHeightmaps(newLevelChunk, HeightmapUtil.FULL_TYPES);
+        PoiChunk poiChunk = PoiUtil.buildPoiChunk(serverLevel, newLevelChunk);
+
         boolean finalLightPresent = lightPresent;
 
         return TaskFutures.runRegion(getWorldAccess().getPlugin(), world, chunkX, chunkZ, () -> {
@@ -257,7 +259,7 @@ public class SlimeStreamLoader extends PolarGenerator {
             } else {
                 ChunkUtils.lightChunk(serverLevel, newLevelChunk);
             }
-            ChunkUtils.insertChunk(serverLevel, newLevelChunk);
+            ChunkUtils.insertChunk(serverLevel, newLevelChunk, true, poiChunk);
             serverLevel.moonrise$getEntityLookup().addEntityChunkEntities(successEntities, newLevelChunk.getPos());
             // TODO: load userdata
 
