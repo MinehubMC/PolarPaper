@@ -5,13 +5,13 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
 import dev.hallock.zstd.Zstd;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.source.PolarSource;
-import live.minehub.polarpaper.core.util.CoordConversion;
-import live.minehub.polarpaper.core.util.MemorySegmentWriter;
-import live.minehub.polarpaper.core.util.PaletteUtil;
-import live.minehub.polarpaper.core.util.TaskFutures;
+import live.minehub.polarpaper.core.util.*;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import org.bukkit.World;
 import org.bukkit.craftbukkit.CraftWorld;
+import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2i;
 
@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 public class PolarWriter {
 
     private static final int CONVERSIONS_IN_FLIGHT = 64;
+    private static final int[][] SELF_AND_NEIGHBORS = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
     private PolarWriter() {
     }
@@ -67,6 +68,7 @@ public class PolarWriter {
                                                           PolarWorldAccess worldAccess, Config config, BlockSelector selector,
                                                           Collection<PolarChunk> chunks, boolean loadChunks, byte[] userData) {
         boolean saveLight = config.saveLight();
+        boolean saveTicks = config.saveTicks();
         PolarWorld.CompressionType compression = config.compression();
         int compressionLevel = config.compressionLevel();
 
@@ -77,10 +79,17 @@ public class PolarWriter {
             }
             selector.forEachChunk(pos -> positions.add(new Vector2i(pos)));
 
-            ChunkHolderManager manager = ((CraftWorld) world).getHandle().moonrise$getChunkTaskScheduler().chunkHolderManager;
+            ServerLevel serverLevel = ((CraftWorld) world).getHandle();
+            ChunkHolderManager manager = serverLevel.moonrise$getChunkTaskScheduler().chunkHolderManager;
             for (NewChunkHolder holder : manager.getChunkHolders()) {
                 if (selector.testChunk(holder.chunkX, holder.chunkZ)) positions.add(new Vector2i(holder.chunkX, holder.chunkZ));
             }
+
+            // On Paper, snapshot all ticking chunks and their neighbors in a single tick so they can be converted async
+            boolean preSnapshotted = saveTicks && !FoliaUtil.isFolia() && !ShutdownExecutor.isRunning();
+            Map<Long, PolarChunk.Snapshot> snapshots = preSnapshotted
+                    ? snapshotTickingChunks(worldAccess.getPlugin(), serverLevel, positions)
+                    : Map.of();
 
             Iterable<@Nullable PolarChunk> chunkIterator = () -> new Iterator<>() {
                 private final Iterator<Vector2i> iterator = positions.iterator();
@@ -89,7 +98,9 @@ public class PolarWriter {
                 private void fill() {
                     while (inFlight.size() < CONVERSIONS_IN_FLIGHT && iterator.hasNext()) {
                         Vector2i pos = iterator.next();
-                        inFlight.add(PolarChunk.convert(world, pos.x, pos.y, worldAccess, selector, saveLight, loadChunks));
+                        PolarChunk.Snapshot snapshot = snapshots.get(CoordConversion.chunkIndex(pos.x, pos.y));
+                        boolean chunkSaveTicks = saveTicks && (!preSnapshotted || loadChunks || snapshot != null);
+                        inFlight.add(PolarChunk.convert(world, pos.x, pos.y, worldAccess, selector, saveLight, chunkSaveTicks, loadChunks, snapshot));
                     }
                 }
 
@@ -112,6 +123,32 @@ public class PolarWriter {
                     (byte) CoordConversion.sectionIndex(world.getMaxHeight() - 1), userData, chunkIterator,
                     PolarDataConverter.DEFAULT, compression, compressionLevel);
         }, TaskFutures.VIRTUAL_THREAD_EXECUTOR);
+    }
+
+    private static Map<Long, PolarChunk.Snapshot> snapshotTickingChunks(Plugin plugin, ServerLevel level, Set<Vector2i> positions) {
+        return TaskFutures.runGlobal(plugin, () -> {
+            ChunkHolderManager manager = level.moonrise$getChunkTaskScheduler().chunkHolderManager;
+            Map<Long, PolarChunk.Snapshot> snapshots = new HashMap<>();
+            for (Vector2i pos : positions) {
+                ChunkAccess chunk = getLoadedChunk(manager, pos.x, pos.y);
+                if (chunk == null || (chunk.getBlockTicks().count() == 0 && chunk.getFluidTicks().count() == 0)) continue;
+
+                // Snapshot this chunk and its cardinal neighbors on the same tick so chunk-border redstone stays consistent
+                for (int[] d : SELF_AND_NEIGHBORS) {
+                    int cx = pos.x + d[0], cz = pos.y + d[1];
+                    snapshots.computeIfAbsent(CoordConversion.chunkIndex(cx, cz), _ -> {
+                        ChunkAccess c = getLoadedChunk(manager, cx, cz);
+                        return c == null ? null : PolarChunk.snapshot(c, level, true);
+                    });
+                }
+            }
+            return snapshots;
+        }).join();
+    }
+
+    private static @Nullable ChunkAccess getLoadedChunk(ChunkHolderManager manager, int x, int z) {
+        NewChunkHolder holder = manager.getChunkHolder(x, z);
+        return holder == null ? null : holder.getCurrentChunk();
     }
 
     private static void write(PolarSource source, byte minSection, byte maxSection, byte[] userData,

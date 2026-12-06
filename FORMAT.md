@@ -68,15 +68,17 @@ All numbers are big-endian.
 | NBT Data        | nbt    | Only present if Has NBT Data is set |
 
 ## PolarPaper specific
-PolarPaper stores entities and the chunk's persistent data container in the user data of each chunk.
+PolarPaper stores entities, the chunk's persistent data container, and pending block/fluid ticks in the user data of each chunk.
 Minestom Polar does not read these back by default.
 
 ### PolarPaper chunk user data
 | Name                      | Type                     | Notes                                                                       |
 |---------------------------|--------------------------|-----------------------------------------------------------------------------|
-| Version                   | byte                     | Latest version = 2                                                          |
+| Version                   | byte                     | Latest version = 3                                                          |
 | Entities                  | array[[entity](#entity)] |                                                                             |
 | Persistent Data Container | array[byte]              | The Bukkit persistent data container serialized to bytes, version >= 2 only |
+| Block Ticks               | array[[tick](#tick)]     | Pending block ticks, version >= 3 only                                      |
+| Fluid Ticks               | array[[tick](#tick)]     | Pending fluid ticks, version >= 3 only                                      |
 
 <a name="entity"></a>
 ### Entity
@@ -88,6 +90,15 @@ Minestom Polar does not read these back by default.
 | Yaw        | float       |                                                                                            |
 | Pitch      | float       |                                                                                            |
 | NBT        | array[byte] | Entity NBT as a root compound tag (type byte, empty name, payload), includes `DataVersion` |
+
+<a name="tick"></a>
+### Tick
+| Name      | Type   | Notes                                                 |
+|-----------|--------|-------------------------------------------------------|
+| Chunk Pos | int    |  |
+| ID        | string | Namespaced block or fluid ID (e.g. `minecraft:water`) |
+| Delay     | varint | Ticks until execution relative to world game time     |
+| Priority  | byte   | Vanilla `TickPriority` value (`-3` to `3`)            |
 
 ### PolarPaper world user data
 Only written by `/polar createfromregion` and `/polar setcenter`, used as the schematic offset when pasting the world.

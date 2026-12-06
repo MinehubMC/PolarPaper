@@ -77,10 +77,12 @@ public interface PolarWorldAccess {
      * @param chunk The chunk being saved
      * @param blockEntities Block entities in the chunk being saved
      * @param entities Entities in the chunk being saved
+     * @param packedTicks Pending block and fluid ticks snapshotted with the chunk, or null if saving ticks is disabled
      * @param writer A buffer to write user data to save
      */
     default void saveChunkData(ChunkAccess chunk,
                                Map<BlockPos, BlockEntity> blockEntities, Entity[] entities,
+                               ChunkAccess.@Nullable PackedTicks packedTicks,
                                MemorySegmentWriter writer) {
     }
 

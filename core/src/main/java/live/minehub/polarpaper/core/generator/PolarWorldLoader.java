@@ -36,22 +36,25 @@ public class PolarWorldLoader extends PolarGenerator {
         ServerLevel level = ((CraftWorld) world).getHandle();
 
         List<CompletableFuture<Void>> futures = new ArrayList<>();
+        List<NoUnloadLevelChunk> loadedChunks = new ArrayList<>();
 
         for (PolarChunk chunk : polarWorld.chunks()) {
             NoUnloadLevelChunk levelChunk = chunk.createLevelChunk(level);
+            loadedChunks.add(levelChunk);
 
             // Has to run on the thread owning the chunk, on Folia that is its region and not the global region
             futures.add(TaskFutures.runRegion(getWorldAccess().getPlugin(), world, chunk.x(), chunk.z(), () -> {
                 for (PolarChunk.BlockEntity blockEntity : chunk.blockEntities()) {
                     ChunkUtils.addBlockEntity(blockEntity, levelChunk);
                 }
-                ChunkUtils.insertChunk(level, levelChunk);
+                ChunkUtils.insertChunk(level, levelChunk, false);
                 getWorldAccess().loadChunkData(world, levelChunk, chunk.userData());
                 return null;
             }));
         }
 
-        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .thenCompose(_ -> ChunkUtils.registerTickContainers(getWorldAccess().getPlugin(), level, loadedChunks));
     }
 
 

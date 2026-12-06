@@ -12,6 +12,7 @@ import ca.spottedleaf.moonrise.patches.starlight.light.StarLightEngine;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface;
 import io.papermc.paper.FeatureHooks;
 import live.minehub.polarpaper.core.util.CoordConversion;
+import live.minehub.polarpaper.core.util.FoliaUtil;
 import live.minehub.polarpaper.core.util.TaskFutures;
 import live.minehub.polarpaper.core.world.NoUnloadLevelChunk;
 import live.minehub.polarpaper.core.world.PolarChunk;
@@ -85,6 +86,10 @@ public class ChunkUtils {
     }
 
     public static void insertChunk(ServerLevel serverLevel, NoUnloadLevelChunk newLevelChunk) {
+        insertChunk(serverLevel, newLevelChunk, true);
+    }
+
+    public static void insertChunk(ServerLevel serverLevel, NoUnloadLevelChunk newLevelChunk, boolean registerTicks) {
         newLevelChunk.setLightCorrect(true);
         newLevelChunk.tryMarkSaved();
 
@@ -134,9 +139,29 @@ public class ChunkUtils {
         newLevelChunk.runPostLoad();
         newLevelChunk.setLoaded(true);
         newLevelChunk.registerAllBlockEntitiesAfterLevelLoad();
-        newLevelChunk.registerTickContainerInLevel(serverLevel);
+        if (registerTicks) newLevelChunk.registerTickContainerInLevel(serverLevel);
 
         initializeEntityChunk(newChunkHolder);
+    }
+
+    public static CompletableFuture<Void> registerTickContainers(Plugin plugin, ServerLevel level, List<NoUnloadLevelChunk> chunks) {
+        if (chunks.isEmpty()) return CompletableFuture.completedFuture(null);
+        if (!FoliaUtil.isFolia()) {
+            return TaskFutures.runGlobal(plugin, () -> {
+                for (NoUnloadLevelChunk chunk : chunks) {
+                    chunk.registerTickContainerInLevel(level);
+                }
+                return null;
+            });
+        }
+        List<CompletableFuture<Void>> futures = new ArrayList<>(chunks.size());
+        for (NoUnloadLevelChunk chunk : chunks) {
+            futures.add(TaskFutures.runRegion(plugin, level.getWorld(), chunk.locX, chunk.locZ, () -> {
+                chunk.registerTickContainerInLevel(level);
+                return null;
+            }));
+        }
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
     }
 
     public static SWMRNibbleArray[] createNibbleArray(int sectionCount) {

@@ -32,6 +32,7 @@ import java.util.stream.Collectors;
  * @param async whether to create the world asynchronously. Can cause issues with other plugins
  * @param saveLight whether chunks are saved with light data.
  * Reduces CPU usage when loading the world but increases world size significantly
+ * @param saveTicks whether chunks are saved with pending block and fluid ticks
  * @param worldType Prefer WorldType.FLAT if possible as it skips unnecessary vanilla biome generation
  * @param environment
  * @param gamerules map of gamerules - custom rules: liquidPhysics, blockPhysics, blockGravity, blockFade
@@ -46,6 +47,7 @@ public record Config(
         Difficulty difficulty,
         boolean async,
         boolean saveLight,
+        boolean saveTicks,
         PolarWorld.CompressionType compression,
         int compressionLevel,
         WorldType worldType,
@@ -83,6 +85,7 @@ public record Config(
             Property.ofEnum("difficulty", Difficulty.NORMAL, Config::difficulty, Builder::difficulty),
             Property.of("async", false, Config::async, Builder::async, "Experimental, may cause issues with other plugins"),
             Property.of("saveLight", true, Config::saveLight, Builder::saveLight, "Whether chunks are saved with light data. Reduces load time and CPU usage while loading but increases world size"),
+            Property.of("saveTicks", true, Config::saveTicks, Builder::saveTicks, "Whether chunks are saved with pending block and fluid ticks"),
             Property.ofEnum("compression", PolarConstants.DEFAULT_COMPRESSION, Config::compression, Builder::compression),
             Property.of("compressionLevel", PolarConstants.DEFAULT_COMPRESSION_LEVEL, Config::compressionLevel, Builder::compressionLevel, "ZSTD compression level, higher means smaller file size but longer save times. Max %s, default %s".formatted(Zstd.zstd().maxCompressionLevel(), PolarConstants.DEFAULT_COMPRESSION_LEVEL)),
             Property.ofEnum("worldType", WorldType.FLAT, Config::worldType, Builder::worldType),
@@ -161,6 +164,7 @@ public record Config(
         private @Nullable Difficulty difficulty;
         private boolean async;
         private boolean saveLight;
+        private boolean saveTicks;
         private @Nullable PolarWorld.CompressionType compression;
         private int compressionLevel;
         private @Nullable WorldType worldType;
@@ -181,6 +185,7 @@ public record Config(
             this.difficulty = record.difficulty;
             this.async = record.async;
             this.saveLight = record.saveLight;
+            this.saveTicks = record.saveTicks;
             this.compression = record.compression;
             this.compressionLevel = record.compressionLevel;
             this.worldType = record.worldType;
@@ -277,6 +282,14 @@ public record Config(
             return this;
         }
 
+        /**
+         * Whether chunks are saved with pending block and fluid ticks
+         */
+        public Builder saveTicks(boolean saveTicks) {
+            this.saveTicks = saveTicks;
+            return this;
+        }
+
         public Builder compression(PolarWorld.CompressionType compression) {
             this.compression = compression;
             return this;
@@ -323,7 +336,7 @@ public record Config(
 
         public Config build() {
             return new Config(this.autoSaveIntervalTicks, this.announceAutosave, this.time, this.saveOnStop, this.loadOnStartup,
-                    Objects.requireNonNull(this.spawn, "spawn"), Objects.requireNonNull(this.difficulty, "difficulty"), this.async, this.saveLight, Objects.requireNonNull(this.compression, "compression"), this.compressionLevel,
+                    Objects.requireNonNull(this.spawn, "spawn"), Objects.requireNonNull(this.difficulty, "difficulty"), this.async, this.saveLight, this.saveTicks, Objects.requireNonNull(this.compression, "compression"), this.compressionLevel,
                     Objects.requireNonNull(this.worldType, "worldType"), Objects.requireNonNull(this.environment, "environment"), this.gamerules);
         }
 
