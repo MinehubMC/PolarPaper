@@ -23,6 +23,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.*;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -30,7 +31,6 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.ticks.LevelChunkTicks;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
-import org.bukkit.craftbukkit.CraftServer;
 import org.bukkit.craftbukkit.CraftWorld;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -168,12 +168,22 @@ public record PolarChunk(
             @Nullable PalettedContainer<BlockState>[] blockStates,
             @Nullable PalettedContainer<Holder<Biome>>[] biomes,
             ChunkAccess.@Nullable PackedTicks packedTicks,
-            long[] @Nullable [] rawHeightmaps
+            long[] @Nullable [] rawHeightmaps,
+            List<BlockEntity> polarBlockEntities,
+            Map<BlockPos, net.minecraft.world.level.block.entity.BlockEntity> blockEntities
     ) {
     }
 
+    static boolean hasMovingPiston(ChunkAccess chunk) {
+        if (!(chunk instanceof LevelChunk levelChunk)) return false;
+        for (net.minecraft.world.level.block.entity.BlockEntity be : levelChunk.getBlockEntities().values()) {
+            if (be instanceof PistonMovingBlockEntity) return true;
+        }
+        return false;
+    }
+
     @SuppressWarnings("unchecked")
-    static Snapshot snapshot(ChunkAccess chunk, ServerLevel level, boolean saveTicks, boolean saveHeightmaps) {
+    static Snapshot snapshot(ChunkAccess chunk, ServerLevel level, BlockSelector blockSelector, boolean saveTicks, boolean saveHeightmaps) {
         int sectionCount = chunk.getSectionsCount();
         PalettedContainer<BlockState>[] blockStates = new PalettedContainer[sectionCount];
         PalettedContainer<Holder<Biome>>[] biomes = new PalettedContainer[sectionCount];
@@ -190,7 +200,29 @@ public record PolarChunk(
         long[] @Nullable [] rawHeightmaps = saveHeightmaps
                 ? HeightmapUtil.snapshotRawHeightmaps(chunk)
                 : null;
-        return new Snapshot(blockStates, biomes, packedTicks, rawHeightmaps);
+
+        List<BlockEntity> polarBlockEntities = new ArrayList<>();
+        Map<BlockPos, net.minecraft.world.level.block.entity.BlockEntity> blockEntities = new HashMap<>();
+        var registryAccess = level.registryAccess();
+        for (BlockPos blockPos : chunk.getBlockEntitiesPos()) {
+            net.minecraft.world.level.block.entity.BlockEntity blockEntity = getBlockEntity(chunk, blockPos);
+            if (blockEntity == null) continue;
+            if (!blockSelector.test(blockPos.getX(), blockPos.getY(), blockPos.getZ())) continue;
+
+            CompoundTag compoundTag = blockEntity.saveWithFullMetadata(registryAccess);
+            Optional<String> id = compoundTag.getString("id");
+            if (id.isEmpty()) {
+                LOGGER.warn("No ID in block entity data at: {}", blockPos);
+                LOGGER.warn("Compound tag: {}", compoundTag);
+                continue;
+            }
+
+            int index = CoordConversion.chunkBlockIndex(blockPos.getX(), blockPos.getY(), blockPos.getZ());
+            polarBlockEntities.add(new BlockEntity(index, id.get(), compoundTag));
+            blockEntities.put(blockPos, blockEntity);
+        }
+
+        return new Snapshot(blockStates, biomes, packedTicks, rawHeightmaps, polarBlockEntities, blockEntities);
     }
 
     /**
@@ -301,39 +333,14 @@ public record PolarChunk(
         LevelLightEngine lightEngine = saveLight ? serverLevel.getLightEngine() : null;
 
         Registry<Biome> biomeRegistry = MinecraftServer.getServer().registryAccess().lookupOrThrow(Registries.BIOME);
-        var registryAccess = ((CraftServer) Bukkit.getServer()).getServer().registryAccess();
 
         int sectionCount = chunkAccess.getSectionsCount();
         int minSection = chunkAccess.getMinSectionY();
 
-        List<PolarChunk.BlockEntity> polarBlockEntities = new ArrayList<>();
-        Map<BlockPos, net.minecraft.world.level.block.entity.BlockEntity> blockEntities = new HashMap<>();
-
         CompletableFuture<Snapshot> snapshotFuture = new CompletableFuture<>();
         Runnable snapshotTask = () -> {
             try {
-                Snapshot snapshot = preSnapshot != null ? preSnapshot : snapshot(chunkAccess, serverLevel, saveTicks, saveHeightmaps);
-
-                for (BlockPos blockPos : chunkAccess.getBlockEntitiesPos()) {
-                    net.minecraft.world.level.block.entity.BlockEntity blockEntity = getBlockEntity(chunkAccess, blockPos);
-
-                    if (blockEntity == null) continue;
-                    if (!blockSelector.test(blockPos.getX(), blockPos.getY(), blockPos.getZ())) continue;
-
-                    CompoundTag compoundTag = blockEntity.saveWithFullMetadata(registryAccess);
-
-                    Optional<String> id = compoundTag.getString("id");
-                    if (id.isEmpty()) {
-                        LOGGER.warn("No ID in block entity data at: {}", blockPos);
-                        LOGGER.warn("Compound tag: {}", compoundTag);
-                        continue;
-                    }
-
-                    int index = CoordConversion.chunkBlockIndex(blockPos.getX(), blockPos.getY(), blockPos.getZ());
-                    polarBlockEntities.add(new BlockEntity(index, id.get(), compoundTag));
-                    blockEntities.put(blockPos, blockEntity);
-                }
-
+                Snapshot snapshot = preSnapshot != null ? preSnapshot : snapshot(chunkAccess, serverLevel, blockSelector, saveTicks, saveHeightmaps);
                 snapshotFuture.complete(snapshot);
             } catch (Exception e) {
                 // the future is what the rest of the conversion waits on, so it has to be completed either way
@@ -342,8 +349,9 @@ public record PolarChunk(
         };
 
         boolean needsRegionThread = FoliaUtil.isFolia()
-                || (preSnapshot == null && saveTicks && !ShutdownExecutor.isRunning()
-                && (chunkAccess.getBlockTicks().count() > 0 || chunkAccess.getFluidTicks().count() > 0));
+                || (preSnapshot == null && !ShutdownExecutor.isRunning()
+                && ((saveTicks && (chunkAccess.getBlockTicks().count() > 0 || chunkAccess.getFluidTicks().count() > 0))
+                || hasMovingPiston(chunkAccess)));
 
         boolean ranInline = !needsRegionThread || Bukkit.isOwnedByCurrentRegion(world, chunkX, chunkZ);
         if (ranInline) {
@@ -382,7 +390,7 @@ public record PolarChunk(
 
             byte[] userData;
             try (var writer = new MemorySegmentWriter(256)) {
-                worldAccess.saveChunkData(chunkAccess, blockEntities, entitiesArray, packedTicks, writer);
+                worldAccess.saveChunkData(chunkAccess, snapshot.blockEntities(), entitiesArray, packedTicks, writer);
                 userData = writer.getWrittenBytes();
             }
 
@@ -390,7 +398,7 @@ public record PolarChunk(
                     chunkX,
                     chunkZ,
                     sections,
-                    polarBlockEntities.toArray(new BlockEntity[0]),
+                    snapshot.polarBlockEntities().toArray(new BlockEntity[0]),
                     heightMaps,
                     userData
             );

@@ -89,7 +89,7 @@ public class PolarWriter {
             // On Paper, snapshot all ticking chunks and their neighbors in a single tick so they can be converted async
             boolean preSnapshotted = saveTicks && !FoliaUtil.isFolia() && !ShutdownExecutor.isRunning();
             Map<Long, PolarChunk.Snapshot> snapshots = preSnapshotted
-                    ? snapshotTickingChunks(worldAccess.getPlugin(), serverLevel, positions, saveHeightmaps)
+                    ? snapshotTickingChunks(worldAccess.getPlugin(), serverLevel, positions, selector, saveHeightmaps)
                     : Map.of();
 
             Iterable<@Nullable PolarChunk> chunkIterator = () -> new Iterator<>() {
@@ -126,20 +126,20 @@ public class PolarWriter {
         }, TaskFutures.VIRTUAL_THREAD_EXECUTOR);
     }
 
-    private static Map<Long, PolarChunk.Snapshot> snapshotTickingChunks(Plugin plugin, ServerLevel level, Set<Vector2i> positions, boolean saveHeightmaps) {
+    private static Map<Long, PolarChunk.Snapshot> snapshotTickingChunks(Plugin plugin, ServerLevel level, Set<Vector2i> positions, BlockSelector selector, boolean saveHeightmaps) {
         return TaskFutures.runGlobal(plugin, () -> {
             ChunkHolderManager manager = level.moonrise$getChunkTaskScheduler().chunkHolderManager;
             Map<Long, PolarChunk.Snapshot> snapshots = new HashMap<>();
             for (Vector2i pos : positions) {
                 ChunkAccess chunk = getLoadedChunk(manager, pos.x, pos.y);
-                if (chunk == null || (chunk.getBlockTicks().count() == 0 && chunk.getFluidTicks().count() == 0)) continue;
+                if (chunk == null || (chunk.getBlockTicks().count() == 0 && chunk.getFluidTicks().count() == 0 && !PolarChunk.hasMovingPiston(chunk))) continue;
 
                 // Snapshot this chunk and its cardinal neighbors on the same tick so chunk-border redstone stays consistent
                 for (int[] d : SELF_AND_NEIGHBORS) {
                     int cx = pos.x + d[0], cz = pos.y + d[1];
                     snapshots.computeIfAbsent(CoordConversion.chunkIndex(cx, cz), _ -> {
                         ChunkAccess c = getLoadedChunk(manager, cx, cz);
-                        return c == null ? null : PolarChunk.snapshot(c, level, true, saveHeightmaps);
+                        return c == null ? null : PolarChunk.snapshot(c, level, selector, true, saveHeightmaps);
                     });
                 }
             }
