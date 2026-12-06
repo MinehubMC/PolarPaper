@@ -44,10 +44,13 @@ public final class PolarPaper extends JavaPlugin {
 
         saveDefaultConfig();
 
-        if (getConfig().getBoolean("sharePaperWorldConfig", false)) {
+        if (getConfig().getBoolean("sharePaperWorldConfig", true)) {
             boolean installed = SharedPaperWorldConfig.install(key -> {
                 NamespacedKey worldKey = NamespacedKey.fromString(key);
-                return worldKey != null && Polar.isLoading(worldKey);
+                if (worldKey == null) return false;
+                if (Polar.isLoading(worldKey)) return true;
+                World world = getServer().getWorld(worldKey);
+                return world != null && PolarGenerator.fromWorld(world) != null;
             });
             if (installed) getLogger().info("Polar worlds will share a single paper world config");
         }
