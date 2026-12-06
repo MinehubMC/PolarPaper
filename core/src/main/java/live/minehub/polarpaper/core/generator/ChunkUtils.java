@@ -16,7 +16,9 @@ import live.minehub.polarpaper.core.util.*;
 import live.minehub.polarpaper.core.world.NoUnloadLevelChunk;
 import live.minehub.polarpaper.core.world.PolarChunk;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ThreadedLevelLightEngine;
@@ -24,6 +26,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -202,51 +205,67 @@ public class ChunkUtils {
 
     public static void addBlockEntity(PolarChunk.BlockEntity polarBlockEntity, ChunkAccess chunk) {
         int posIndex = polarBlockEntity.index();
-        CompoundTag nbt = polarBlockEntity.data();
 
         int x = CoordConversion.chunkBlockIndexGetX(posIndex);
         int y = CoordConversion.chunkBlockIndexGetY(posIndex);
         int z = CoordConversion.chunkBlockIndexGetZ(posIndex);
 
-        addBlockEntity(x, y, z, nbt, chunk);
+        addBlockEntity(x, y, z, polarBlockEntity.id(), polarBlockEntity.data(), chunk);
     }
 
+    /**
+     * Adds a block entity from vanilla shaped NBT, where x and z are world coordinates (Slime)
+     */
     public static void addBlockEntity(CompoundTag tag, ChunkAccess chunk) {
-        int x = tag.getIntOr("x", 0);
+        int x = tag.getIntOr("x", 0) & 15;
         int y = tag.getIntOr("y", 0);
-        int z = tag.getIntOr("z", 0);
-        addBlockEntity(x, y, z, tag, chunk);
+        int z = tag.getIntOr("z", 0) & 15;
+        addBlockEntity(x, y, z, null, tag, chunk);
     }
 
     public static void addBlockEntity(int x, int y, int z, @Nullable CompoundTag nbt, ChunkAccess chunk) {
+        addBlockEntity(x, y, z, null, nbt, chunk);
+    }
+
+    /**
+     * Adds a block entity at chunk relative x, y, z.
+     * Creates it from its stored id (NBT {@code id}, else {@code storedId}) when valid for the block so non-default
+     * block entities (e.g. {@code minecraft:piston} on {@code moving_piston}) are preserved, falling back to the
+     * block's own {@link EntityBlock#newBlockEntity}.
+     */
+    public static void addBlockEntity(int x, int y, int z, @Nullable String storedId, @Nullable CompoundTag nbt, ChunkAccess chunk) {
         BlockState blockState = chunk.getBlockState(x, y, z);
         BlockPos blockPos = new BlockPos(chunk.locX * 16 + x, y, chunk.locZ * 16 + z);
+        CompoundTag data = nbt == null ? new CompoundTag() : nbt;
 
-        if (!(blockState.getBlock() instanceof EntityBlock entityBlock)) {
-//            PolarPaper.logger().warning("Block " + blockState + " does not have a block entity");
-//            throw new IllegalArgumentException("Block " + blockState + " does not have a block entity");
-            return;
+        BlockEntity blockEntity = null;
+        String id = data.getString("id").filter(s -> !s.isEmpty()).orElse(storedId);
+        // "DUMMY" is what vanilla writes for a block entity without data, fall back to the block's own one
+        if (id != null && !id.isEmpty() && !id.equals("DUMMY")) {
+            Identifier key = Identifier.tryParse(id);
+            BlockEntityType<?> type = key == null ? null : BuiltInRegistries.BLOCK_ENTITY_TYPE.getValue(key);
+            if (type != null && type.isValid(blockState)) {
+                blockEntity = type.create(blockPos, blockState);
+            }
         }
-
-        BlockEntity blockEntity = entityBlock.newBlockEntity(blockPos, blockState);
+        if (blockEntity == null && blockState.getBlock() instanceof EntityBlock entityBlock) {
+            blockEntity = entityBlock.newBlockEntity(blockPos, blockState);
+        }
         if (blockEntity == null) {
-//            PolarPaper.logger().warning("Block " + blockState + " returned null block entity");
-//            throw new IllegalArgumentException("Block " + blockState + " returned null block entity");
+            LOGGER.debug("Skipping block entity {} at {}, block {} has no block entity", id, blockPos, blockState);
             return;
         }
 
         var registryAccess = ((CraftServer) Bukkit.getServer()).getServer().registryAccess();
-
         try (var problemReporter = new ProblemReporter.ScopedCollector(() -> "addBlockEntity", LOGGER)) {
-            // Load NBT data into the block entity
-            blockEntity.loadWithComponents(TagValueInput.create(problemReporter, registryAccess, nbt));
+            blockEntity.loadWithComponents(TagValueInput.create(problemReporter, registryAccess, data));
+        }
 
-            if (chunk instanceof LevelChunk levelChunk) {
-                blockEntity.setLevel(levelChunk.getLevel());
-                levelChunk.addAndRegisterBlockEntity(blockEntity);
-            } else {
-                chunk.blockEntities.put(blockPos, blockEntity);
-            }
+        if (chunk instanceof LevelChunk levelChunk) {
+            blockEntity.setLevel(levelChunk.getLevel());
+            levelChunk.addAndRegisterBlockEntity(blockEntity);
+        } else {
+            chunk.blockEntities.put(blockPos, blockEntity);
         }
     }
 
