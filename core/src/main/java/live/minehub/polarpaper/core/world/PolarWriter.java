@@ -69,6 +69,7 @@ public class PolarWriter {
                                                           Collection<PolarChunk> chunks, boolean loadChunks, byte[] userData) {
         boolean saveLight = config.saveLight();
         boolean saveTicks = config.saveTicks();
+        boolean saveHeightmaps = config.saveHeightmaps();
         PolarWorld.CompressionType compression = config.compression();
         int compressionLevel = config.compressionLevel();
 
@@ -88,7 +89,7 @@ public class PolarWriter {
             // On Paper, snapshot all ticking chunks and their neighbors in a single tick so they can be converted async
             boolean preSnapshotted = saveTicks && !FoliaUtil.isFolia() && !ShutdownExecutor.isRunning();
             Map<Long, PolarChunk.Snapshot> snapshots = preSnapshotted
-                    ? snapshotTickingChunks(worldAccess.getPlugin(), serverLevel, positions)
+                    ? snapshotTickingChunks(worldAccess.getPlugin(), serverLevel, positions, saveHeightmaps)
                     : Map.of();
 
             Iterable<@Nullable PolarChunk> chunkIterator = () -> new Iterator<>() {
@@ -100,7 +101,7 @@ public class PolarWriter {
                         Vector2i pos = iterator.next();
                         PolarChunk.Snapshot snapshot = snapshots.get(CoordConversion.chunkIndex(pos.x, pos.y));
                         boolean chunkSaveTicks = saveTicks && (!preSnapshotted || loadChunks || snapshot != null);
-                        inFlight.add(PolarChunk.convert(world, pos.x, pos.y, worldAccess, selector, saveLight, chunkSaveTicks, loadChunks, snapshot));
+                        inFlight.add(PolarChunk.convert(world, pos.x, pos.y, worldAccess, selector, saveLight, chunkSaveTicks, saveHeightmaps, loadChunks, snapshot));
                     }
                 }
 
@@ -125,7 +126,7 @@ public class PolarWriter {
         }, TaskFutures.VIRTUAL_THREAD_EXECUTOR);
     }
 
-    private static Map<Long, PolarChunk.Snapshot> snapshotTickingChunks(Plugin plugin, ServerLevel level, Set<Vector2i> positions) {
+    private static Map<Long, PolarChunk.Snapshot> snapshotTickingChunks(Plugin plugin, ServerLevel level, Set<Vector2i> positions, boolean saveHeightmaps) {
         return TaskFutures.runGlobal(plugin, () -> {
             ChunkHolderManager manager = level.moonrise$getChunkTaskScheduler().chunkHolderManager;
             Map<Long, PolarChunk.Snapshot> snapshots = new HashMap<>();
@@ -138,7 +139,7 @@ public class PolarWriter {
                     int cx = pos.x + d[0], cz = pos.y + d[1];
                     snapshots.computeIfAbsent(CoordConversion.chunkIndex(cx, cz), _ -> {
                         ChunkAccess c = getLoadedChunk(manager, cx, cz);
-                        return c == null ? null : PolarChunk.snapshot(c, level, true);
+                        return c == null ? null : PolarChunk.snapshot(c, level, true, saveHeightmaps);
                     });
                 }
             }
@@ -159,21 +160,22 @@ public class PolarWriter {
             try {
                 long chunkBytes = 0;
                 int chunkCount = 0;
-                try (var spool = new BufferedOutputStream(Files.newOutputStream(body))) {
+                int sectionCount = maxSection - minSection + 1;
+                byte[] copyBuffer = new byte[16384];
+                try (var spool = new BufferedOutputStream(Files.newOutputStream(body), 65536);
+                     var writer = new MemorySegmentWriter(32768)) {
                     for (PolarChunk chunk : chunks) {
                         if (chunk == null) continue;
                         // An all-air chunk can still hold entities or chunk data (an armor stand in the air), keep it
                         if (chunk.isEmpty() && chunk.blockEntities().length == 0 && chunk.userData().length == 0) continue;
-                        try (var writer = new MemorySegmentWriter(256)) {
-                            int sectionCount = maxSection - minSection + 1;
-                            writeChunk(writer, chunk, sectionCount);
-                            chunkBytes += writer.getWriteIndex();
-                            if (chunkBytes > Integer.MAX_VALUE) {
-                                throw new IllegalArgumentException("Polar body exceeds the format's maximum supported size");
-                            }
-                            spool.write(writer.getWrittenBytes());
-                            chunkCount++;
+                        writer.setWriteIndex(0);
+                        writeChunk(writer, chunk, sectionCount);
+                        chunkBytes += writer.getWriteIndex();
+                        if (chunkBytes > Integer.MAX_VALUE) {
+                            throw new IllegalArgumentException("Polar body exceeds the format's maximum supported size");
                         }
+                        writer.writeTo(spool, copyBuffer);
+                        chunkCount++;
                     }
                 }
                 try (var prefix = new MemorySegmentWriter(256); var header = new MemorySegmentWriter(17)) {

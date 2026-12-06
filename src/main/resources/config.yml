@@ -14,6 +14,7 @@ default:
   async: false
   saveLight: true # Whether chunks are saved with light data. Reduces load time and CPU usage while loading but increases world size
   saveTicks: true # Whether chunks are saved with pending block and fluid ticks
+  saveHeightmaps: true # Whether chunks are saved with heightmaps. Reduces load time while slightly increasing world size
   compression: ZSTD # One of: ZSTD, NONE
   compressionLevel: 7 # ZSTD compression level, higher means smaller file size but longer save times. Max 22, default 7
   worldType: FLAT # One of: NORMAL, FLAT, AMPLIFIED, LARGE_BIOMES

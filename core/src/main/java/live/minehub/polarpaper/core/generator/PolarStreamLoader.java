@@ -1,10 +1,13 @@
 package live.minehub.polarpaper.core.generator;
 
+import ca.spottedleaf.moonrise.patches.chunk_system.level.poi.PoiChunk;
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.source.PolarSource;
 import live.minehub.polarpaper.core.userdata.WorldUserData;
+import live.minehub.polarpaper.core.util.HeightmapUtil;
 import live.minehub.polarpaper.core.util.MemorySegmentReader;
+import live.minehub.polarpaper.core.util.PoiUtil;
 import live.minehub.polarpaper.core.util.TaskFutures;
 import live.minehub.polarpaper.core.world.*;
 import net.kyori.adventure.text.Component;
@@ -172,9 +175,12 @@ public class PolarStreamLoader extends PolarGenerator {
             ChunkUtils.addBlockEntity(polarBlockEntity, newLevelChunk);
         }
 
-        var heightmaps = PolarReader.readHeightmaps(reader);
+        long[] @Nullable [] rawHeightmaps = PolarReader.readRawHeightmaps(reader);
+        HeightmapUtil.applyRawHeightmaps(newLevelChunk, rawHeightmaps);
+        PoiChunk poiChunk = PoiUtil.buildPoiChunk(serverLevel, newLevelChunk);
 
         byte[] chunkUserData = reader.readByteArray();
+        @Nullable Object preparedChunkData = getWorldAccess().prepareChunkData(world, chunkX, chunkZ, chunkUserData);
 
         boolean finalLightPresent = lightPresent;
 
@@ -187,8 +193,8 @@ public class PolarStreamLoader extends PolarGenerator {
             } else {
                 ChunkUtils.lightChunk(serverLevel, newLevelChunk);
             }
-            ChunkUtils.insertChunk(serverLevel, newLevelChunk, false);
-            getWorldAccess().loadChunkData(world, newLevelChunk, chunkUserData);
+            ChunkUtils.insertChunk(serverLevel, newLevelChunk, false, poiChunk);
+            getWorldAccess().loadChunkData(world, newLevelChunk, preparedChunkData);
 
             return null;
         });

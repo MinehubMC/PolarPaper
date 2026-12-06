@@ -21,22 +21,30 @@ import java.util.Locale;
 
 public record PolarEntity(double x, double y, double z, float yaw, float pitch, byte[] bytes) {
 
-    public @Nullable Entity toNMSEntity(EntitySerializer entitySerializer, World world, Location spawnLocation) {
+    private static final Direction[] HORIZONTAL_DIRECTIONS = {Direction.SOUTH, Direction.WEST, Direction.NORTH, Direction.EAST};
+
+    /**
+     * Parses this entity's NBT bytes and prepares the compound (DFU upgrade, position, rotation, hanging entity facing).
+     * Thread-safe and intended to be called off the tick/region thread.
+     */
+    public @Nullable CompoundTag readAndPrepareCompound(Location spawnLocation) {
         MemorySegmentReader reader = new MemorySegmentReader(MemorySegment.ofArray(bytes));
         CompoundTag compound;
         try {
             compound = NbtIo.read(reader, NbtAccounter.uncompressedQuota());
         } catch (IOException _) {
-//                ExceptionUtil.log(e);
             return null;
         }
-        return toNMSEntity(entitySerializer, world, spawnLocation, compound);
+        return prepareCompound(spawnLocation, compound);
     }
 
-    public static @Nullable Entity toNMSEntity(EntitySerializer entitySerializer, World world, Location spawnLocation, CompoundTag compound) {
+    public static @Nullable CompoundTag prepareCompound(Location spawnLocation, CompoundTag compound) {
         Integer dataVersion = compound.getInt("DataVersion").orElse(null);
         if (dataVersion == null) return null;
-        compound = PlatformHooks.get().convertNBT(References.ENTITY, MinecraftServer.getServer().getFixerUpper(), compound, dataVersion, SharedConstants.getCurrentVersion().dataVersion().version());
+        int currentVersion = SharedConstants.getCurrentVersion().dataVersion().version();
+        if (dataVersion < currentVersion) {
+            compound = PlatformHooks.get().convertNBT(References.ENTITY, MinecraftServer.getServer().getFixerUpper(), compound, dataVersion, currentVersion);
+        }
 
         ListTag posTag = new ListTag();
         posTag.add(DoubleTag.valueOf(spawnLocation.x()));
@@ -48,47 +56,57 @@ public record PolarEntity(double x, double y, double z, float yaw, float pitch, 
         rotationTag.add(FloatTag.valueOf(spawnLocation.getPitch()));
         compound.put("Rotation", rotationTag);
 
-        String entityId = compound.getStringOr("id", "").replace("minecraft:", "");
+        String rawId = compound.getStringOr("id", "");
+        String entityId = rawId.startsWith("minecraft:") ? rawId.substring(10) : rawId;
 
         // Rotate painting
-        String paintingVariant = compound.getString("variant").orElse(null);
-        if (entityId.equals("painting") && paintingVariant != null) {
-            int facingIndex = Math.floorMod((int) Math.floor(spawnLocation.getYaw() / 90), 4);
-            Direction[] directions = {Direction.SOUTH, Direction.WEST, Direction.NORTH, Direction.EAST};
-            compound.put("facing", IntTag.valueOf(facingIndex));
+        if (entityId.equals("painting")) {
+            String paintingVariant = compound.getString("variant").orElse(null);
+            if (paintingVariant != null) {
+                int facingIndex = Math.floorMod((int) Math.floor(spawnLocation.getYaw() / 90), 4);
+                compound.put("facing", IntTag.valueOf(facingIndex));
 
-            Direction paintingDir = directions[facingIndex];
-            Direction counterClockWise = paintingDir.getCounterClockWise();
-            Vec3i unitVec3i = counterClockWise.getUnitVec3i();
+                Direction paintingDir = HORIZONTAL_DIRECTIONS[facingIndex];
+                Direction counterClockWise = paintingDir.getCounterClockWise();
+                Vec3i unitVec3i = counterClockWise.getUnitVec3i();
 
-            Art art = RegistryAccess.registryAccess().getRegistry(RegistryKey.PAINTING_VARIANT)
-                    .get(NamespacedKey.fromString(paintingVariant.toLowerCase(Locale.ROOT)));
-            if (art != null && art.getBlockHeight() % 2 == 0) spawnLocation.subtract(0, 1, 0);
-            if (art != null && art.getBlockWidth() % 2 == 0) {
-                spawnLocation.subtract(unitVec3i.getX() * 0.5, 0, unitVec3i.getZ() * 0.5);
+                Art art = RegistryAccess.registryAccess().getRegistry(RegistryKey.PAINTING_VARIANT)
+                        .get(NamespacedKey.fromString(paintingVariant.toLowerCase(Locale.ROOT)));
+                if (art != null && art.getBlockHeight() % 2 == 0) spawnLocation.subtract(0, 1, 0);
+                if (art != null && art.getBlockWidth() % 2 == 0) {
+                    spawnLocation.subtract(unitVec3i.getX() * 0.5, 0, unitVec3i.getZ() * 0.5);
+                }
+
+                IntArrayTag blockPosTag = new IntArrayTag(new int[]{spawnLocation.blockX(), spawnLocation.blockY(), spawnLocation.blockZ()});
+                compound.put("block_pos", blockPosTag);
             }
+        } else if (entityId.equals("item_frame") || entityId.equals("glow_item_frame")) {
+            // Rotate item frame
+            // 3-south, 4-west, 2-north, 5-east, 1-top, and 0-bottom
+            Integer facingValue = compound.getInt("Facing").orElse(null);
+            if (facingValue != null && facingValue != 1 && facingValue != 0) {
+                int facingIndex = Math.floorMod((int) Math.floor(spawnLocation.getYaw() / 90), 4);
+                int newFacingValue = HORIZONTAL_DIRECTIONS[facingIndex].get3DDataValue();
+                compound.put("Facing", IntTag.valueOf(newFacingValue));
 
-            IntArrayTag blockPosTag = new IntArrayTag(new int[]{spawnLocation.blockX(), spawnLocation.blockY(), spawnLocation.blockZ()});
-            compound.put("block_pos", blockPosTag);
+                IntArrayTag blockPosTag = new IntArrayTag(new int[]{spawnLocation.blockX(), spawnLocation.blockY(), spawnLocation.blockZ()});
+                compound.put("block_pos", blockPosTag);
+            }
         }
 
-        // Rotate item frame
-        // 3-south, 4-west, 2-north, 5-east, 1-top, and 0-bottom
-        Integer facingValue = compound.getInt("Facing").orElse(null);
-        if ((entityId.equals("item_frame") || entityId.equals("glow_item_frame")) && facingValue != null && facingValue != 1 && facingValue != 0) {
-            int facingIndex = Math.floorMod((int) Math.floor(spawnLocation.getYaw() / 90), 4);
-            Direction[] directions = {Direction.SOUTH, Direction.WEST, Direction.NORTH, Direction.EAST};
-            int newFacingValue = directions[facingIndex].get3DDataValue();
-            compound.put("Facing", IntTag.valueOf(newFacingValue));
+        return compound;
+    }
 
-            IntArrayTag blockPosTag = new IntArrayTag(new int[]{spawnLocation.blockX(), spawnLocation.blockY(), spawnLocation.blockZ()});
-            compound.put("block_pos", blockPosTag);
-        }
+    public @Nullable Entity toNMSEntity(EntitySerializer entitySerializer, World world, Location spawnLocation) {
+        CompoundTag compound = readAndPrepareCompound(spawnLocation);
+        if (compound == null) return null;
+        return entitySerializer.compoundToEntity(world, compound);
+    }
 
-        Entity nmsEntity = entitySerializer.compoundToEntity(world, compound);
-        if (nmsEntity == null) return null;
-
-        return nmsEntity;
+    public static @Nullable Entity toNMSEntity(EntitySerializer entitySerializer, World world, Location spawnLocation, CompoundTag compound) {
+        compound = prepareCompound(spawnLocation, compound);
+        if (compound == null) return null;
+        return entitySerializer.compoundToEntity(world, compound);
     }
 
     public Location getLocation(Chunk chunk) {

@@ -1,6 +1,5 @@
 package live.minehub.polarpaper.paper_26_3;
 
-import com.mojang.logging.LogUtils;
 import live.minehub.polarpaper.core.userdata.EntitySerializer;
 import live.minehub.polarpaper.core.util.FoliaUtil;
 import live.minehub.polarpaper.core.util.MemorySegmentWriter;
@@ -30,7 +29,7 @@ public class EntitySerializerImpl implements EntitySerializer {
     @Override
     public net.minecraft.world.entity.@Nullable Entity compoundToEntity(World world, CompoundTag compound) {
         var level = ((CraftWorld) world).getHandle();
-        ProblemReporter.ScopedCollector problemReporter = new ProblemReporter.ScopedCollector(() -> "deserialiseEntity", LogUtils.getLogger());
+        ProblemReporter.ScopedCollector problemReporter = new ProblemReporter.ScopedCollector(() -> "deserialiseEntity", LOGGER);
         ValueInput tagValueInput = TagValueInput.create(problemReporter, level.registryAccess(), compound);
 
         return net.minecraft.world.entity.EntityType
@@ -46,7 +45,7 @@ public class EntitySerializerImpl implements EntitySerializer {
     @Override
     public byte @Nullable [] entityToBytes(Entity entity, Plugin plugin) {
         net.minecraft.world.entity.Entity nmsEntity = ((CraftEntity) entity).getHandle();
-        ProblemReporter.ScopedCollector problemReporter = new ProblemReporter.ScopedCollector(() -> "serialiseEntity@" + entity.getUniqueId(), LogUtils.getLogger());
+        ProblemReporter.ScopedCollector problemReporter = new ProblemReporter.ScopedCollector(() -> "serialiseEntity@" + entity.getUniqueId(), LOGGER);
         TagValueOutput tagValueOutput = TagValueOutput.createWithContext(problemReporter, nmsEntity.registryAccess());
 
         boolean successful;

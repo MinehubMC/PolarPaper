@@ -90,8 +90,8 @@ public record PolarChunk(
             HEIGHTMAP_WORLD_SURFACE,
             HEIGHTMAP_WORLD_SURFACE_WG,
     };
-    static final int HEIGHTMAP_SIZE = 16 * 16; // Chunk Size X * Chunk Size Z
-    static final int MAX_HEIGHTMAPS = 32;
+    public static final int HEIGHTMAP_SIZE = 16 * 16; // Chunk Size X * Chunk Size Z
+    public static final int MAX_HEIGHTMAPS = 32;
 
     public int @Nullable [] heightmap(int type) {
         return heightmaps[type];
@@ -106,7 +106,7 @@ public record PolarChunk(
 
     public PolarChunk(int x, int z, int sectionCount) {
         // Blank chunk
-        this(x, z, new PolarSection[sectionCount], new BlockEntity[0], new int[PolarChunk.MAX_HEIGHTMAPS][0], new byte[0]);
+        this(x, z, new PolarSection[sectionCount], new BlockEntity[0], new int[PolarChunk.MAX_HEIGHTMAPS][], new byte[0]);
         Arrays.setAll(sections, _ -> new PolarSection());
     }
 
@@ -150,6 +150,7 @@ public record PolarChunk(
             ChunkUtils.lightChunk(serverLevel, chunk);
         }
         chunk.setLightCorrect(true);
+        HeightmapUtil.applyHeightmaps(chunk, heightmaps);
 
         return chunk;
     }
@@ -165,12 +166,13 @@ public record PolarChunk(
     record Snapshot(
             @Nullable PalettedContainer<BlockState>[] blockStates,
             @Nullable PalettedContainer<Holder<Biome>>[] biomes,
-            ChunkAccess.@Nullable PackedTicks packedTicks
+            ChunkAccess.@Nullable PackedTicks packedTicks,
+            long[] @Nullable [] rawHeightmaps
     ) {
     }
 
     @SuppressWarnings("unchecked")
-    static Snapshot snapshot(ChunkAccess chunk, ServerLevel level, boolean saveTicks) {
+    static Snapshot snapshot(ChunkAccess chunk, ServerLevel level, boolean saveTicks, boolean saveHeightmaps) {
         int sectionCount = chunk.getSectionsCount();
         PalettedContainer<BlockState>[] blockStates = new PalettedContainer[sectionCount];
         PalettedContainer<Holder<Biome>>[] biomes = new PalettedContainer[sectionCount];
@@ -184,7 +186,10 @@ public record PolarChunk(
         ChunkAccess.PackedTicks packedTicks = saveTicks
                 ? chunk.getTicksForSerialization(getTickGameTime(level))
                 : null;
-        return new Snapshot(blockStates, biomes, packedTicks);
+        long[] @Nullable [] rawHeightmaps = saveHeightmaps
+                ? HeightmapUtil.snapshotRawHeightmaps(chunk)
+                : null;
+        return new Snapshot(blockStates, biomes, packedTicks, rawHeightmaps);
     }
 
     /**
@@ -211,7 +216,7 @@ public record PolarChunk(
      * @return The new PolarChunk, null if bukkit world chunk is empty
      */
     public static CompletableFuture<@Nullable PolarChunk> convert(World world, int chunkX, int chunkZ, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean loadChunks) {
-        return convert(world, chunkX, chunkZ, worldAccess, blockSelector, saveLight, true, loadChunks);
+        return convert(world, chunkX, chunkZ, worldAccess, blockSelector, saveLight, true, true, loadChunks);
     }
 
     /**
@@ -222,14 +227,15 @@ public record PolarChunk(
      * @param blockSelector Used to filter which blocks are converted
      * @param saveLight Whether to save light data
      * @param saveTicks Whether to save pending block and fluid ticks
+     * @param saveHeightmaps Whether to save heightmaps
      * @param loadChunks Whether to allow loading chunks, otherwise future will return null for unloaded chunks
      * @return The new PolarChunk, null if bukkit world chunk is empty
      */
-    public static CompletableFuture<@Nullable PolarChunk> convert(World world, int chunkX, int chunkZ, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean saveTicks, boolean loadChunks) {
-        return convert(world, chunkX, chunkZ, worldAccess, blockSelector, saveLight, saveTicks, loadChunks, null);
+    public static CompletableFuture<@Nullable PolarChunk> convert(World world, int chunkX, int chunkZ, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean saveTicks, boolean saveHeightmaps, boolean loadChunks) {
+        return convert(world, chunkX, chunkZ, worldAccess, blockSelector, saveLight, saveTicks, saveHeightmaps, loadChunks, null);
     }
 
-    static CompletableFuture<@Nullable PolarChunk> convert(World world, int chunkX, int chunkZ, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean saveTicks, boolean loadChunks, @Nullable Snapshot preSnapshot) {
+    static CompletableFuture<@Nullable PolarChunk> convert(World world, int chunkX, int chunkZ, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean saveTicks, boolean saveHeightmaps, boolean loadChunks, @Nullable Snapshot preSnapshot) {
         CompletableFuture<@Nullable PolarChunk> future = new CompletableFuture<>();
 
         ServerLevel serverLevel = ((CraftWorld) world).getHandle();
@@ -240,7 +246,7 @@ public record PolarChunk(
             if (isChunkEmpty(chunkHolder)) return CompletableFuture.completedFuture(null);
 
             ChunkEntitySlices entityChunk = chunkHolder.getEntityChunk();
-            CompletableFuture.supplyAsync(() -> convert(world, chunkHolder.getCurrentChunk(), entityChunk, worldAccess, blockSelector, saveLight, saveTicks, preSnapshot), TaskFutures.VIRTUAL_THREAD_EXECUTOR)
+            CompletableFuture.supplyAsync(() -> convert(world, chunkHolder.getCurrentChunk(), entityChunk, worldAccess, blockSelector, saveLight, saveTicks, saveHeightmaps, preSnapshot), TaskFutures.VIRTUAL_THREAD_EXECUTOR)
                     .thenCompose(a -> a)
                     .thenAccept(future::complete)
                     .exceptionally(e -> {
@@ -266,7 +272,7 @@ public record PolarChunk(
 
             ChunkEntitySlices entityChunk = chunkHolder2.getEntityChunk();
 
-            CompletableFuture.supplyAsync(() -> convert(world, chunkAccess, entityChunk, worldAccess, blockSelector, saveLight, saveTicks, preSnapshot), TaskFutures.VIRTUAL_THREAD_EXECUTOR)
+            CompletableFuture.supplyAsync(() -> convert(world, chunkAccess, entityChunk, worldAccess, blockSelector, saveLight, saveTicks, saveHeightmaps, preSnapshot), TaskFutures.VIRTUAL_THREAD_EXECUTOR)
                     .thenCompose(a -> a)
                     .thenAccept(future::complete)
                     .exceptionally(e -> {
@@ -280,14 +286,14 @@ public record PolarChunk(
     }
 
     public static CompletableFuture<@Nullable PolarChunk> convert(World world, ChunkAccess chunkAccess, @Nullable ChunkEntitySlices entityChunk, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight) {
-        return convert(world, chunkAccess, entityChunk, worldAccess, blockSelector, saveLight, true, null);
+        return convert(world, chunkAccess, entityChunk, worldAccess, blockSelector, saveLight, true, true, null);
     }
 
-    public static CompletableFuture<@Nullable PolarChunk> convert(World world, ChunkAccess chunkAccess, @Nullable ChunkEntitySlices entityChunk, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean saveTicks) {
-        return convert(world, chunkAccess, entityChunk, worldAccess, blockSelector, saveLight, saveTicks, null);
+    public static CompletableFuture<@Nullable PolarChunk> convert(World world, ChunkAccess chunkAccess, @Nullable ChunkEntitySlices entityChunk, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean saveTicks, boolean saveHeightmaps) {
+        return convert(world, chunkAccess, entityChunk, worldAccess, blockSelector, saveLight, saveTicks, saveHeightmaps, null);
     }
 
-    private static CompletableFuture<@Nullable PolarChunk> convert(World world, ChunkAccess chunkAccess, @Nullable ChunkEntitySlices entityChunk, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean saveTicks, @Nullable Snapshot preSnapshot) {
+    private static CompletableFuture<@Nullable PolarChunk> convert(World world, ChunkAccess chunkAccess, @Nullable ChunkEntitySlices entityChunk, PolarWorldAccess worldAccess, BlockSelector blockSelector, boolean saveLight, boolean saveTicks, boolean saveHeightmaps, @Nullable Snapshot preSnapshot) {
         int chunkX = chunkAccess.locX;
         int chunkZ = chunkAccess.locZ;
         ServerLevel serverLevel = ((CraftWorld) world).getHandle();
@@ -305,7 +311,7 @@ public record PolarChunk(
         CompletableFuture<Snapshot> snapshotFuture = new CompletableFuture<>();
         Runnable snapshotTask = () -> {
             try {
-                Snapshot snapshot = preSnapshot != null ? preSnapshot : snapshot(chunkAccess, serverLevel, saveTicks);
+                Snapshot snapshot = preSnapshot != null ? preSnapshot : snapshot(chunkAccess, serverLevel, saveTicks, saveHeightmaps);
 
                 for (BlockPos blockPos : chunkAccess.getBlockEntitiesPos()) {
                     net.minecraft.world.level.block.entity.BlockEntity blockEntity = getBlockEntity(chunkAccess, blockPos);
@@ -353,7 +359,9 @@ public record PolarChunk(
                 sections[i] = convertSection(chunkX, chunkZ, snapshot.blockStates()[i], snapshot.biomes()[i], biomeRegistry, blockSelector, minSection, i, lightEngine);
             }
 
-            int[][] heightMaps = new int[PolarChunk.MAX_HEIGHTMAPS][0];
+            int[][] heightMaps = saveHeightmaps && blockSelector == BlockSelector.ALL
+                    ? HeightmapUtil.unpackSnapshotHeightmaps(snapshot.rawHeightmaps(), chunkAccess.getHeight())
+                    : new int[PolarChunk.MAX_HEIGHTMAPS][];
             worldAccess.saveHeightmaps(chunkAccess, heightMaps);
 
             List<net.minecraft.world.entity.Entity> allEntities = entityChunk == null ? List.of() : entityChunk.getAllEntities();

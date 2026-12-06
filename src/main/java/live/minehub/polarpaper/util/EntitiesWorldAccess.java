@@ -12,10 +12,13 @@ import live.minehub.polarpaper.core.world.PolarWorldAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.DefaultedRegistry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.ticks.SavedTick;
 import net.minecraft.world.ticks.TickAccess;
 import net.minecraft.world.ticks.TickPriority;
@@ -66,11 +69,23 @@ public class EntitiesWorldAccess implements PolarWorldAccess {
         return plugin;
     }
 
-    @Override
-    public void loadChunkData(World world, ChunkAccess chunk, final byte @Nullable [] userData) {
-        if (userData == null || userData.length == 0) return;
+    private record PreparedEntity(PolarEntity polarEntity, CompoundTag compound) {
+    }
 
-        ServerLevel level = ((CraftWorld) world).getHandle();
+    private record PreparedTick<T>(BlockPos pos, T value, int delay, TickPriority priority) {
+    }
+
+    private record PreparedChunkData(
+            List<PreparedEntity> entities,
+            byte @Nullable [] pdcBytes,
+            List<PreparedTick<Block>> blockTicks,
+            List<PreparedTick<Fluid>> fluidTicks
+    ) {
+    }
+
+    @Override
+    public @Nullable Object prepareChunkData(World world, int chunkX, int chunkZ, final byte @Nullable [] userData) {
+        if (userData == null || userData.length == 0) return null;
 
         MemorySegment segment = MemorySegment.ofArray(userData);
         MemorySegmentReader reader = new MemorySegmentReader(segment);
@@ -78,37 +93,71 @@ public class EntitiesWorldAccess implements PolarWorldAccess {
         byte version = reader.readByte();
 
         List<PolarEntity> entities = EntityUtil.getEntities(reader);
-        List<net.minecraft.world.entity.Entity> successEntities = new ArrayList<>();
-
+        List<PreparedEntity> preparedEntities = entities.isEmpty() ? List.of() : new ArrayList<>(entities.size());
         for (PolarEntity polarEntity : entities) {
-            net.minecraft.world.entity.Entity entity = polarEntity.toNMSEntity(entitySerializer, world, polarEntity.getLocation(world, chunk.locX, chunk.locZ));
-            if (entity == null) continue;
-
-            CraftEntity bukkitEntity = entity.getBukkitEntity();
-            Location spawnLocation = bukkitEntity.getLocation();
-
-            PolarEntitySpawnEvent event = new PolarEntitySpawnEvent(polarEntity, bukkitEntity, spawnLocation, false);
-            event.callEvent();
-            if (!event.isCancelled()) {
-                successEntities.add(entity);
+            CompoundTag compound = polarEntity.readAndPrepareCompound(polarEntity.getLocation(world, chunkX, chunkZ));
+            if (compound != null) {
+                preparedEntities.add(new PreparedEntity(polarEntity, compound));
             }
         }
 
-        level.moonrise$getEntityLookup().addEntityChunkEntities(successEntities, chunk.getPos());
+        byte[] pdcBytes = version >= PERSISTENT_DATA_CONTAINER_VERSION ? reader.readByteArray() : null;
 
-        if (version >= PERSISTENT_DATA_CONTAINER_VERSION) {
+        List<PreparedTick<Block>> blockTicks = List.of();
+        List<PreparedTick<Fluid>> fluidTicks = List.of();
+        if (version >= PENDING_TICKS_VERSION) {
+            blockTicks = readPreparedTicks(reader, chunkX, chunkZ, BuiltInRegistries.BLOCK);
+            fluidTicks = readPreparedTicks(reader, chunkX, chunkZ, BuiltInRegistries.FLUID);
+        }
+
+        return new PreparedChunkData(preparedEntities, pdcBytes, blockTicks, fluidTicks);
+    }
+
+    @Override
+    public void loadChunkData(World world, ChunkAccess chunk, @Nullable Object preparedData) {
+        if (!(preparedData instanceof PreparedChunkData(
+                List<PreparedEntity> entities, byte[] pdcBytes, List<PreparedTick<Block>> blockTicks,
+                List<PreparedTick<Fluid>> fluidTicks
+        ))) return;
+
+        ServerLevel level = ((CraftWorld) world).getHandle();
+
+        if (!entities.isEmpty()) {
+            List<net.minecraft.world.entity.Entity> successEntities = new ArrayList<>(entities.size());
+
+            for (PreparedEntity prepared : entities) {
+                net.minecraft.world.entity.Entity entity = entitySerializer.compoundToEntity(world, prepared.compound());
+                if (entity == null) continue;
+
+                CraftEntity bukkitEntity = entity.getBukkitEntity();
+                Location spawnLocation = bukkitEntity.getLocation();
+
+                PolarEntitySpawnEvent event = new PolarEntitySpawnEvent(prepared.polarEntity(), bukkitEntity, spawnLocation, false);
+                event.callEvent();
+                if (!event.isCancelled()) {
+                    successEntities.add(entity);
+                }
+            }
+
+            if (!successEntities.isEmpty()) {
+                level.moonrise$getEntityLookup().addEntityChunkEntities(successEntities, chunk.getPos());
+            }
+        }
+
+        if (pdcBytes != null && pdcBytes.length > 0) {
             PersistentDataContainer persistentDataContainer = chunk.persistentDataContainer;
             try {
-                byte[] bytes = reader.readByteArray();
-                persistentDataContainer.readFromBytes(bytes);
+                persistentDataContainer.readFromBytes(pdcBytes);
             } catch (IOException e) {
                 LOGGER.error("Failed to deserialize persistent data container", e);
             }
         }
 
-        if (version >= PENDING_TICKS_VERSION) {
-            readTicks(reader, level, chunk, BuiltInRegistries.BLOCK, chunk.getBlockTicks());
-            readTicks(reader, level, chunk, BuiltInRegistries.FLUID, chunk.getFluidTicks());
+        if (!blockTicks.isEmpty()) {
+            schedulePreparedTicks(level, blockTicks, chunk.getBlockTicks());
+        }
+        if (!fluidTicks.isEmpty()) {
+            schedulePreparedTicks(level, fluidTicks, chunk.getFluidTicks());
         }
     }
 
@@ -158,11 +207,13 @@ public class EntitiesWorldAccess implements PolarWorldAccess {
         }
     }
 
-    private static <T> void readTicks(MemorySegmentReader reader, ServerLevel level, ChunkAccess chunk,
-                                      DefaultedRegistry<T> registry, TickAccess<T> tickAccess) {
+    private static <T> List<PreparedTick<T>> readPreparedTicks(MemorySegmentReader reader, int chunkX, int chunkZ,
+                                                             DefaultedRegistry<T> registry) {
         int count = reader.readVarInt();
-        int baseX = chunk.locX << 4;
-        int baseZ = chunk.locZ << 4;
+        if (count == 0) return List.of();
+        List<PreparedTick<T>> ticks = new ArrayList<>(count);
+        int baseX = chunkX << 4;
+        int baseZ = chunkZ << 4;
         for (int i = 0; i < count; i++) {
             int posIndex = reader.readInt();
             String id = reader.readString();
@@ -179,7 +230,14 @@ public class EntitiesWorldAccess implements PolarWorldAccess {
                     CoordConversion.chunkBlockIndexGetY(posIndex),
                     baseZ + CoordConversion.chunkBlockIndexGetZ(posIndex)
             );
-            tickAccess.schedule(level.createTick(pos, value, delay, priority));
+            ticks.add(new PreparedTick<>(pos, value, delay, priority));
+        }
+        return ticks;
+    }
+
+    private static <T> void schedulePreparedTicks(ServerLevel level, List<PreparedTick<T>> ticks, TickAccess<T> tickAccess) {
+        for (PreparedTick<T> tick : ticks) {
+            tickAccess.schedule(level.createTick(tick.pos(), tick.value(), tick.delay(), tick.priority()));
         }
     }
 
