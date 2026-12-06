@@ -1,6 +1,7 @@
 package live.minehub.polarpaper.core.world;
 
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
+import io.papermc.paper.antixray.ChunkPacketBlockController;
 import live.minehub.polarpaper.core.util.BlockCodec;
 import live.minehub.polarpaper.core.util.PaletteUtil;
 import net.minecraft.core.Holder;
@@ -12,6 +13,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.util.ZeroBitStorage;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
@@ -23,6 +26,7 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.ToIntFunction;
@@ -116,9 +120,22 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
         return skyLight;
     }
 
+    /**
+     * Returns the anti-xray preset block states Paper expects in the block palette of a section, null when anti-xray is
+     * disabled for the level. Sections created for a level must carry exactly this array.
+     */
+    public static BlockState @Nullable [] getPresetBlockStates(Level level, ChunkPos chunkPos, int sectionY) {
+        ChunkPacketBlockController controller = level.chunkPacketBlockController;
+        return controller == null ? null : controller.getPresetBlockStates(level, chunkPos, sectionY);
+    }
+
     public LevelChunkSection createEmptyLevelChunkSection(RegistryAccess registryAccess) {
+        return createEmptyLevelChunkSection(registryAccess, null);
+    }
+
+    public LevelChunkSection createEmptyLevelChunkSection(RegistryAccess registryAccess, BlockState @Nullable [] presets) {
         Registry<Biome> registry = registryAccess.lookupOrThrow(Registries.BIOME);
-        PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), BLOCK_STRATEGY, null);
+        PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), BLOCK_STRATEGY, presets);
 
         Strategy<Holder<Biome>> biomeStrategy = biomeStrategy(registry).strategy();
         Holder.Reference<Biome> orThrow = registry.getOrThrow(Biomes.PLAINS);
@@ -127,7 +144,14 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
     }
 
     public LevelChunkSection createLevelChunkSection(RegistryAccess registryAccess) {
-        if (empty) return createEmptyLevelChunkSection(registryAccess);
+        return createLevelChunkSection(registryAccess, null);
+    }
+
+    /**
+     * @param presets the level's anti-xray presets for this section, from {@link #getPresetBlockStates}
+     */
+    public LevelChunkSection createLevelChunkSection(RegistryAccess registryAccess, BlockState @Nullable [] presets) {
+        if (empty) return createEmptyLevelChunkSection(registryAccess, presets);
 
         // Blocks
         BlockState[] materialPalette = new BlockState[blockPalette.length];
@@ -156,17 +180,21 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
         }
 
         Strategy<BlockState> blockStrategy = BLOCK_STRATEGY;
-        PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), blockStrategy, materialPalette);
+        // Paper's anti-xray indexes presetValues by the level's preset list length, so never pass the section palette
+        PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), blockStrategy, presets);
 
         BiomeStrategy sharedBiomes = biomeStrategy(registry);
         Strategy<Holder<Biome>> biomeStrategy = sharedBiomes.strategy();
-        PalettedContainer<Holder<Biome>> biomes = new PalettedContainer<>(orThrow, biomeStrategy, biomeHolderPalette);
+        PalettedContainer<Holder<Biome>> biomes = new PalettedContainer<>(orThrow, biomeStrategy, null);
 
-        int bitsPerBlockEntry = Mth.ceillog2(blockPalette.length);
-        int longBitsPerBlockEntry = bitsPerBlockEntry;
+        int longBitsPerBlockEntry = Mth.ceillog2(blockPalette.length);
         if (blockData != null) {
             longBitsPerBlockEntry = PaletteUtil.getBitsForData(blockPalette.length, blockData.length, blockStrategy.entryCount());
         }
+        if (presets != null && !(materialPalette.length == 1 && materialPalette[0] == Blocks.AIR.defaultBlockState())) {
+            materialPalette = appendPresets(materialPalette, presets);
+        }
+        int bitsPerBlockEntry = Mth.ceillog2(materialPalette.length);
 
         int bitsPerBiomeEntry = Mth.ceillog2(biomePalette.length);
         int longBitsPerBiomeEntry = bitsPerBiomeEntry;
@@ -191,8 +219,33 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
         }
     }
 
+    /**
+     * Appends any anti-xray preset states missing from the section palette so chunk packets can look them up without
+     * resizing the palette.
+     */
+    private static BlockState[] appendPresets(BlockState[] palette, BlockState[] presets) {
+        List<BlockState> extra = null;
+        for (BlockState preset : presets) {
+            boolean present = false;
+            for (BlockState existing : palette) {
+                if (existing == preset) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
+                if (extra == null) extra = new ArrayList<>(presets.length);
+                if (!extra.contains(preset)) extra.add(preset);
+            }
+        }
+        if (extra == null) return palette;
+        BlockState[] combined = Arrays.copyOf(palette, palette.length + extra.size());
+        for (int i = 0; i < extra.size(); i++) combined[palette.length + i] = extra.get(i);
+        return combined;
+    }
+
     private static <T> PalettedContainer.Data<T> getPalettedContainer(T[] palette, long @Nullable [] data, int bits, int longBits, Strategy<T> strategy, ToIntFunction<T> globalId) {
-        if (data == null || data.length == 0 || bits == 0) {
+        if (bits == 0) {
             Configuration configuration = PaletteUtil.getConfigurationForBitCount(strategy, 0);
             return new PalettedContainer.Data<>(
                     configuration,
@@ -208,7 +261,16 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
         boolean global = created instanceof GlobalPalette;
 
         long[] packed;
-        if (!global && !configuration.alwaysRepack() && configuration.bitsInMemory() == longBits && data.length == requiredLength) {
+        if (data == null || data.length == 0) {
+            // Section was single-value (all index 0) before anti-xray presets expanded the palette
+            if (global) {
+                int[] unpacked = new int[strategy.entryCount()];
+                Arrays.fill(unpacked, globalId.applyAsInt(palette[0]));
+                packed = PaletteUtil.pack(unpacked, configuration.bitsInMemory());
+            } else {
+                packed = new long[requiredLength];
+            }
+        } else if (!global && !configuration.alwaysRepack() && configuration.bitsInMemory() == longBits && data.length == requiredLength) {
             packed = data.clone();
         } else if (!global && !configuration.alwaysRepack()) {
             // e.g. a block palette with 2-8 entries is stored with 1-3 bits but vanilla always uses 4 in memory
