@@ -8,6 +8,7 @@ pluginManagement {
 }
 
 include("core")
+include("paper_26_4")
 include("paper_26_3")
 include("paper_26_2")
 include("paper_26_1_2")

@@ -2,6 +2,7 @@ package live.minehub.polarpaper.util;
 
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
+import live.minehub.polarpaper.core.NmsCompats;
 import live.minehub.polarpaper.core.util.CoordConversion;
 import live.minehub.polarpaper.core.world.PolarChunk;
 import live.minehub.polarpaper.schematic.Rotation;
@@ -177,7 +178,7 @@ public class BlockUtil {
         blockEntity.data().putInt("z", z);
 
         var registryAccess = ((CraftServer) Bukkit.getServer()).getServer().registryAccess();
-        BlockEntity nmsBlockEntity = BlockEntity.loadStatic(new BlockPos(x, y, z), chunkAccess.getBlockState(x, y, z), blockEntity.data(), registryAccess);
+        BlockEntity nmsBlockEntity = NmsCompats.get().loadStaticBlockEntity(new BlockPos(x, y, z), chunkAccess.getBlockState(x, y, z), blockEntity.data(), registryAccess);
         if (nmsBlockEntity == null) return;
         serverLevel.getChunk(chunkX, chunkZ).addAndRegisterBlockEntity(nmsBlockEntity);
     }

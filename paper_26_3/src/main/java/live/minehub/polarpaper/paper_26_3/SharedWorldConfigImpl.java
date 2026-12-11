@@ -1,12 +1,11 @@
-package live.minehub.polarpaper.core.util;
+package live.minehub.polarpaper.paper_26_3;
 
 import io.papermc.paper.configuration.Configurations;
 import io.papermc.paper.configuration.PaperConfigurations;
 import io.papermc.paper.configuration.WorldConfiguration;
+import live.minehub.polarpaper.core.SharedWorldConfig;
 import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.spongepowered.configurate.ConfigurationNode;
 import org.spongepowered.configurate.serialize.SerializationException;
 import org.spongepowered.configurate.util.CheckedFunction;
@@ -28,21 +27,19 @@ import java.util.function.Predicate;
  * While installed, polar worlds only use paper-world-defaults.yml (any paper-world.yml in a polar world's folder is
  * ignored). /paper reload reloads the shared config once (or clears it if no polar worlds are loaded).
  */
-public final class SharedPaperWorldConfig {
-    private static final Logger LOGGER = LoggerFactory.getLogger(SharedPaperWorldConfig.class);
+public final class SharedWorldConfigImpl implements SharedWorldConfig {
     private static final String WORLD_CONFIG_FILE_NAME = "paper-world.yml";
 
     private static @Nullable PaperConfigurations original;
 
-    private SharedPaperWorldConfig() {
+    @Override
+    public boolean install(Predicate<String> isPolarWorld) {
+        synchronized (SharedWorldConfigImpl.class) {
+            return installLocked(isPolarWorld);
+        }
     }
 
-    /**
-     * @param isPolarWorld whether the world key (namespace:path) is a polar world (loading or loaded)
-     * @return false if it couldn't be installed (e.g. unsupported fork or JVM disallowing final field mutation),
-     *         in which case worlds load their config as usual
-     */
-    public static synchronized boolean install(Predicate<String> isPolarWorld) {
+    private static boolean installLocked(Predicate<String> isPolarWorld) {
         if (original != null) return true;
 
         MinecraftServer server = MinecraftServer.getServer();
@@ -67,7 +64,14 @@ public final class SharedPaperWorldConfig {
         }
     }
 
-    public static synchronized void uninstall() {
+    @Override
+    public void uninstall() {
+        synchronized (SharedWorldConfigImpl.class) {
+            uninstallLocked();
+        }
+    }
+
+    private static void uninstallLocked() {
         if (original == null) return;
 
         try {

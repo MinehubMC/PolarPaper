@@ -19,8 +19,9 @@ import org.bukkit.entity.Player;
 
 import java.text.DecimalFormat;
 import java.util.Iterator;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public class RelightCommand extends PolarCmd {
 
@@ -47,17 +48,18 @@ public class RelightCommand extends PolarCmd {
 
         List<NewChunkHolder> chunkHolders = world.moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolders();
 
-        LinkedHashSet<ChunkPos> chunks = new LinkedHashSet<>();
+        // ChunkPos.x()/z() don't exist on 1.21.11, so keep the holder to read the coordinates from
+        Map<ChunkPos, NewChunkHolder> chunks = new LinkedHashMap<>();
 
         for (NewChunkHolder chunkHolder : chunkHolders) {
-            chunks.add(new ChunkPos(chunkHolder.chunkX, chunkHolder.chunkZ));
+            chunks.put(new ChunkPos(chunkHolder.chunkX, chunkHolder.chunkZ), chunkHolder);
         }
         int[] pending = new int[1];
-        Iterator<ChunkPos> iterator = chunks.iterator();
+        Iterator<NewChunkHolder> iterator = chunks.values().iterator();
 
         while (iterator.hasNext()) {
-            ChunkPos chunkPos = iterator.next();
-            ChunkAccess chunk = (ChunkAccess) world.getChunkSource().getChunkForLighting(chunkPos.x(), chunkPos.z());
+            NewChunkHolder chunkHolder = iterator.next();
+            ChunkAccess chunk = (ChunkAccess) world.getChunkSource().getChunkForLighting(chunkHolder.chunkX, chunkHolder.chunkZ);
             if (chunk != null && chunk.isLightCorrect() && chunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
                 pending[0]++;
             } else {
@@ -67,7 +69,7 @@ public class RelightCommand extends PolarCmd {
 
         long[] lastSentMsg = new long[1];
         int[] relitChunks = new int[1];
-        lightEngine.starlight$serverRelightChunks(chunks, _ -> {
+        lightEngine.starlight$serverRelightChunks(chunks.keySet(), _ -> {
             relitChunks[0]++;
 
             if (lastSentMsg[0] > System.currentTimeMillis()) return;

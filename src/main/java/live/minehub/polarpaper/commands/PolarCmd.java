@@ -7,9 +7,9 @@ import com.mojang.brigadier.context.CommandContext;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import live.minehub.polarpaper.PolarPaper;
+import live.minehub.polarpaper.core.NmsCompats;
 import live.minehub.polarpaper.core.generator.PolarGenerator;
 import live.minehub.polarpaper.util.Format;
-import net.minecraft.commands.arguments.IdentifierArgument;
 import net.minecraft.resources.Identifier;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
@@ -92,7 +92,7 @@ public abstract class PolarCmd {
     }
 
     public RequiredArgumentBuilder<CommandSourceStack, Identifier> createWorldNameArgument(boolean onlyPolar) {
-        return Commands.argument("world name", IdentifierArgument.id())
+        return Commands.argument("world name", NmsCompats.get().identifierArgument())
                 .suggests((_, s) -> {
                     for (World world : Bukkit.getWorlds()) {
                         if (onlyPolar) {

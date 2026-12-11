@@ -4,12 +4,13 @@ import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.plugin.lifecycle.event.LifecycleEventManager;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import live.minehub.polarpaper.commands.CommandManager;
+import live.minehub.polarpaper.core.NmsCompats;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.generator.PolarGenerator;
 import live.minehub.polarpaper.core.source.FilePolarSource;
 import live.minehub.polarpaper.core.util.FoliaUtil;
-import live.minehub.polarpaper.core.util.SharedPaperWorldConfig;
 import live.minehub.polarpaper.core.util.ShutdownExecutor;
+import live.minehub.polarpaper.nms.VersionUtil;
 import live.minehub.polarpaper.util.Format;
 import live.minehub.polarpaper.util.WorldKey;
 import org.bukkit.NamespacedKey;
@@ -39,13 +40,14 @@ public final class PolarPaper extends JavaPlugin {
 
     @Override
     public void onEnable() {
+        NmsCompats.install(VersionUtil.getNmsCompat());
         registerCommands();
         registerEvents();
 
         saveDefaultConfig();
 
         if (getConfig().getBoolean("sharePaperWorldConfig", true)) {
-            boolean installed = SharedPaperWorldConfig.install(key -> {
+            boolean installed = VersionUtil.getSharedWorldConfig().install(key -> {
                 NamespacedKey worldKey = NamespacedKey.fromString(key);
                 if (worldKey == null) return false;
                 if (Polar.isLoading(worldKey)) return true;
@@ -101,7 +103,7 @@ public final class PolarPaper extends JavaPlugin {
             }
         } finally {
             ShutdownExecutor.stop();
-            SharedPaperWorldConfig.uninstall();
+            VersionUtil.getSharedWorldConfig().uninstall();
         }
     }
 

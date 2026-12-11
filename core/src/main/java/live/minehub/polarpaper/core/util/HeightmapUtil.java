@@ -175,7 +175,7 @@ public final class HeightmapUtil {
 
                     for (int ly = 15; ly >= 0; ly--) {
                         BlockState state = section.getBlockState(x, ly, z);
-                        if (state.is(Blocks.AIR)) continue;
+                        if (state.getBlock() == Blocks.AIR) continue;
 
                         for (int t = 0; t < count; t++) {
                             int bit = 1 << t;

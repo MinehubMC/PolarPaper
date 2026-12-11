@@ -11,6 +11,6 @@ repositories {
 }
 
 dependencies {
-    paperweight.paperDevBundle("${libs.versions.minecraft.get()}.build.+")
+    paperweight.paperDevBundle("26.3.build.+")
     compileOnly(project(":core"))
 }

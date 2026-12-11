@@ -7,6 +7,7 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManage
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
 import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightEngine;
+import live.minehub.polarpaper.core.NmsCompats;
 import live.minehub.polarpaper.core.generator.ChunkUtils;
 import live.minehub.polarpaper.core.util.*;
 import net.minecraft.core.BlockPos;
@@ -209,7 +210,7 @@ public record PolarChunk(
             if (blockEntity == null) continue;
             if (!blockSelector.test(blockPos.getX(), blockPos.getY(), blockPos.getZ())) continue;
 
-            CompoundTag compoundTag = blockEntity.saveWithFullMetadata(registryAccess);
+            CompoundTag compoundTag = NmsCompats.get().saveBlockEntity(blockEntity, registryAccess);
             Optional<String> id = compoundTag.getString("id");
             if (id.isEmpty()) {
                 LOGGER.warn("No ID in block entity data at: {}", blockPos);

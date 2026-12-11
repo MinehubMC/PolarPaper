@@ -2,6 +2,8 @@ package live.minehub.polarpaper.nms;
 
 import live.minehub.polarpaper.Polar;
 import live.minehub.polarpaper.PolarPaper;
+import live.minehub.polarpaper.core.NmsCompat;
+import live.minehub.polarpaper.core.SharedWorldConfig;
 import live.minehub.polarpaper.core.WorldUnloader;
 import live.minehub.polarpaper.core.generator.PolarGenerator;
 import live.minehub.polarpaper.core.userdata.EntitySerializer;
@@ -34,7 +36,17 @@ public class VersionUtil {
         return switch (version) {
             case "1.21.11" -> new live.minehub.polarpaper.paper_1_21_11.NoSaveLevelCreatorImpl().createLevel(plugin, creator, spawnPos, difficulty, gamerules, time);
             case "26.1", "26.1.1", "26.1.2", "26.2" -> new live.minehub.polarpaper.paper_26_2.NoSaveLevelCreatorImpl().createLevel(plugin, creator, spawnPos, difficulty, gamerules, time);
-            default -> new live.minehub.polarpaper.paper_26_3.NoSaveLevelCreatorImpl().createLevel(plugin, creator, spawnPos, difficulty, gamerules, time);
+            case "26.3" -> new live.minehub.polarpaper.paper_26_3.NoSaveLevelCreatorImpl().createLevel(plugin, creator, spawnPos, difficulty, gamerules, time);
+            default -> new live.minehub.polarpaper.paper_26_4.NoSaveLevelCreatorImpl().createLevel(plugin, creator, spawnPos, difficulty, gamerules, time);
+        };
+    }
+
+    public static SharedWorldConfig getSharedWorldConfig() {
+        String version = Versioning.getCurrentApiVersion();
+        return switch (version) {
+            case "1.21.11" -> new live.minehub.polarpaper.paper_1_21_11.SharedWorldConfigImpl();
+            case "26.1", "26.1.1", "26.1.2", "26.2", "26.3" -> new live.minehub.polarpaper.paper_26_3.SharedWorldConfigImpl();
+            default -> new live.minehub.polarpaper.paper_26_4.SharedWorldConfigImpl();
         };
     }
 
@@ -46,7 +58,16 @@ public class VersionUtil {
         String version = Versioning.getCurrentApiVersion();
         return switch (version) {
             case "1.21.11", "26.1", "26.1.1", "26.1.2" -> new live.minehub.polarpaper.paper_26_1.EntitySerializerImpl();
-            default -> new live.minehub.polarpaper.paper_26_3.EntitySerializerImpl();
+            case "26.2", "26.3" -> new live.minehub.polarpaper.paper_26_3.EntitySerializerImpl();
+            default -> new live.minehub.polarpaper.paper_26_4.EntitySerializerImpl();
+        };
+    }
+
+    public static NmsCompat getNmsCompat() {
+        String version = Versioning.getCurrentApiVersion();
+        return switch (version) {
+            case "1.21.11", "26.1", "26.1.1", "26.1.2", "26.2", "26.3" -> new live.minehub.polarpaper.paper_26_3.NmsCompatImpl();
+            default -> new live.minehub.polarpaper.paper_26_4.NmsCompatImpl();
         };
     }
 

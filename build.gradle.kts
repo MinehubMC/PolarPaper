@@ -11,7 +11,7 @@ plugins {
     alias(libs.plugins.shadow)
 }
 
-val developmentVersion = "3.0.2"
+val developmentVersion = "3.0.3"
 
 version = getVersion()
 group = "live.minehub"
@@ -26,6 +26,7 @@ dependencies {
 
     implementation(project(":core"))
 
+    implementation(project(":paper_26_4"))
     implementation(project(":paper_26_3"))
     implementation(project(":paper_26_2"))
     implementation(project(":paper_26_1_2"))

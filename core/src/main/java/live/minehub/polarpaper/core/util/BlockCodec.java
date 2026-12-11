@@ -2,8 +2,7 @@ package live.minehub.polarpaper.core.util;
 
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import net.minecraft.commands.arguments.blocks.BlockStateParser;
-import net.minecraft.core.registries.BuiltInRegistries;
+import live.minehub.polarpaper.core.NmsCompats;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
@@ -22,7 +21,7 @@ public class BlockCodec {
         return STRING_TO_BLOCK.computeIfAbsent(string, a -> {
             try {
                 StringReader reader = new StringReader(a);
-                BlockState state = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, reader, false).blockState();
+                BlockState state = NmsCompats.get().parseBlockState(reader);
                 if (reader.canRead()) throw new IllegalArgumentException("Trailing data: " + reader.getRemaining());
                 BLOCK_TO_STRING.put(state, string); // populate opposite map
                 return state;

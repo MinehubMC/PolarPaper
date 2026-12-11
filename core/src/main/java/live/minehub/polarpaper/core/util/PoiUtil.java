@@ -108,7 +108,7 @@ public final class PoiUtil {
                         int worldZ = baseZ + lz;
                         for (int lx = 0; lx < 16; lx++) {
                             BlockState state = section.getBlockState(lx, ly, lz);
-                            if (state.is(Blocks.AIR)) continue;
+                            if (state.getBlock() == Blocks.AIR) continue;
 
                             Optional<Holder<PoiType>> poiType = PoiTypes.forState(state);
                             if (poiType.isPresent()) {

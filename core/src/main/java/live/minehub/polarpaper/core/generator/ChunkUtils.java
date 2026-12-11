@@ -12,6 +12,7 @@ import ca.spottedleaf.moonrise.patches.starlight.light.SWMRNibbleArray;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightEngine;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface;
 import io.papermc.paper.FeatureHooks;
+import live.minehub.polarpaper.core.NmsCompats;
 import live.minehub.polarpaper.core.util.*;
 import live.minehub.polarpaper.core.world.NoUnloadLevelChunk;
 import live.minehub.polarpaper.core.world.PolarChunk;
@@ -31,7 +32,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.level.storage.TagValueInput;
 import org.bukkit.Bukkit;
 import org.bukkit.craftbukkit.CraftServer;
 import org.bukkit.plugin.Plugin;
@@ -258,7 +258,7 @@ public class ChunkUtils {
 
         var registryAccess = ((CraftServer) Bukkit.getServer()).getServer().registryAccess();
         try (var problemReporter = new ProblemReporter.ScopedCollector(() -> "addBlockEntity", LOGGER)) {
-            blockEntity.loadWithComponents(TagValueInput.create(problemReporter, registryAccess, data));
+            NmsCompats.get().loadBlockEntity(blockEntity, data, registryAccess, problemReporter);
         }
 
         if (chunk instanceof LevelChunk levelChunk) {

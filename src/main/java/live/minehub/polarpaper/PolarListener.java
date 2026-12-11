@@ -4,7 +4,6 @@ import io.papermc.paper.persistence.PersistentDataContainerView;
 import live.minehub.polarpaper.commands.WandCommand;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.generator.PolarGenerator;
-import live.minehub.polarpaper.core.world.NoUnloadLevelChunk;
 import live.minehub.polarpaper.schematic.Schematic;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -80,9 +79,14 @@ public class PolarListener implements Listener {
     // Paper doesn't fire chunk unload events when a world unloads. Fire them so plugins can clean up and the world can be garbage collected
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void fireChunkUnloadEvents(WorldUnloadEvent event) {
+        if (PolarGenerator.fromWorld(event.getWorld()) == null) return;
+
         ServerLevel level = ((CraftWorld) event.getWorld()).getHandle();
         for (LevelChunk chunk : level.moonrise$getLoadedChunks().copy()) {
-            if (chunk instanceof NoUnloadLevelChunk) chunk.unloadCallback();
+            // includes ordinary chunks outside the inserted area (loaded by a player or a ticket), Paper doesn't fire the events for those either
+            chunk.unloadCallback();
+            // unloadCallback sets mustNotSave from the event's isSaveChunk (true by default), a polar level must never write its chunks
+            chunk.mustNotSave = true;
         }
     }
 

@@ -6,6 +6,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
+import live.minehub.polarpaper.util.BlockUtil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -54,7 +55,7 @@ public class SetRandomCommand extends PolarCmd {
 
                     i++;
 
-                    world.getBlockAt(startX + x, y, startZ + z).setBlockData(randomMat.asBlockData());
+                    BlockUtil.setBlockFast(world, startX + x, y, startZ + z, randomMat);
                     if (i >= numBlocks) return Command.SINGLE_SUCCESS;
                 }
             }
