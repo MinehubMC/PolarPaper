@@ -5,11 +5,13 @@ import com.google.common.collect.ImmutableList;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.mojang.datafixers.DataFixer;
 import io.papermc.paper.world.PaperWorldLoader;
 import live.minehub.polarpaper.core.NoSaveLevelCreator;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.util.TaskFutures;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -39,6 +41,7 @@ import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -167,7 +170,7 @@ public class NoSaveLevelCreatorImpl implements NoSaveLevelCreator {
             throw new IllegalStateException("Missing level stem for world " + name + " using key " + actualDimension);
         }
 
-        final SavedDataStorage savedDataStorage = new SavedDataStorage(craftServer.getServer().storageSource.getDimensionPath(dimensionKey).resolve(LevelResource.DATA.id()), craftServer.getServer().getFixerUpper(), craftServer.getServer().registryAccess());
+        final SavedDataStorage savedDataStorage = new NoSaveDataStorage(craftServer.getServer().storageSource.getDimensionPath(dimensionKey).resolve(LevelResource.DATA.id()), craftServer.getServer().getFixerUpper(), craftServer.getServer().registryAccess());
         savedDataStorage.set(WorldGenSettings.TYPE, new WorldGenSettings(worldGenSettings.options(), worldGenSettings.dimensions()));
         savedDataStorage.set(GameRuleMap.TYPE, nmsGameRules.rules);
         List<CustomSpawner> list = ImmutableList.of(
@@ -232,6 +235,21 @@ public class NoSaveLevelCreatorImpl implements NoSaveLevelCreator {
 
         @Override
         public void save(@Nullable ProgressListener progressListener, boolean flush, boolean savingDisabled, boolean close) {
+        }
+
+        @Override
+        public void saveIncrementally(boolean doFull) {
+        }
+    }
+
+    private static class NoSaveDataStorage extends SavedDataStorage {
+        private NoSaveDataStorage(Path dataFolder, DataFixer fixerUpper, HolderLookup.Provider registries) {
+            super(dataFolder, fixerUpper, registries);
+        }
+
+        @Override
+        public CompletableFuture<?> scheduleSave() {
+            return CompletableFuture.completedFuture(null);
         }
     }
 

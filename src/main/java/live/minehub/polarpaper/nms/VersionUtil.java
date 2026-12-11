@@ -3,6 +3,7 @@ package live.minehub.polarpaper.nms;
 import live.minehub.polarpaper.Polar;
 import live.minehub.polarpaper.PolarPaper;
 import live.minehub.polarpaper.core.WorldUnloader;
+import live.minehub.polarpaper.core.generator.PolarGenerator;
 import live.minehub.polarpaper.core.userdata.EntitySerializer;
 import live.minehub.polarpaper.core.util.FoliaUtil;
 import live.minehub.polarpaper.util.EntitiesWorldAccess;
@@ -14,8 +15,13 @@ import org.bukkit.craftbukkit.util.Versioning;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Stream;
 
 public class VersionUtil {
     private VersionUtil() {
@@ -45,8 +51,31 @@ public class VersionUtil {
     }
 
     public static WorldUnloader getWorldUnloader() {
-        if (FoliaUtil.isCanvas()) return new live.minehub.polarpaper.canvas_26_2.WorldUnloaderImpl();
-        return new live.minehub.polarpaper.paper_26_3.WorldUnloaderImpl();
+        WorldUnloader unloader = FoliaUtil.isCanvas()
+                ? new live.minehub.polarpaper.canvas_26_2.WorldUnloaderImpl()
+                : new live.minehub.polarpaper.paper_26_3.WorldUnloaderImpl();
+        return (plugin, world) -> {
+            Path worldFolder = PolarGenerator.fromWorld(world) != null ? world.getWorldFolder().toPath() : null;
+            return unloader.unloadWorld(plugin, world).thenApply(success -> {
+                if (success && worldFolder != null) deleteFolder(worldFolder);
+                return success;
+            });
+        };
+    }
+
+    private static void deleteFolder(Path folder) {
+        if (!Files.exists(folder)) return;
+        try (Stream<Path> paths = Files.walk(folder)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    WorldUnloader.LOGGER.warn("Failed to delete {}", path, e);
+                }
+            });
+        } catch (IOException e) {
+            WorldUnloader.LOGGER.warn("Failed to delete world folder {}", folder, e);
+        }
     }
 
 }

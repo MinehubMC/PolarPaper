@@ -4,11 +4,16 @@ import io.papermc.paper.persistence.PersistentDataContainerView;
 import live.minehub.polarpaper.commands.WandCommand;
 import live.minehub.polarpaper.core.config.Config;
 import live.minehub.polarpaper.core.generator.PolarGenerator;
+import live.minehub.polarpaper.core.world.NoUnloadLevelChunk;
 import live.minehub.polarpaper.schematic.Schematic;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.chunk.LevelChunk;
+import org.bukkit.craftbukkit.CraftWorld;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.*;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
@@ -70,6 +75,15 @@ public class PolarListener implements Listener {
     @EventHandler(ignoreCancelled = true)
     public void onWorldUnload(WorldUnloadEvent event) {
         Polar.stopAutoSaveTask(event.getWorld().getKey());
+    }
+
+    // Paper doesn't fire chunk unload events when a world unloads. Fire them so plugins can clean up and the world can be garbage collected
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void fireChunkUnloadEvents(WorldUnloadEvent event) {
+        ServerLevel level = ((CraftWorld) event.getWorld()).getHandle();
+        for (LevelChunk chunk : level.moonrise$getLoadedChunks().copy()) {
+            if (chunk instanceof NoUnloadLevelChunk) chunk.unloadCallback();
+        }
     }
 
 
