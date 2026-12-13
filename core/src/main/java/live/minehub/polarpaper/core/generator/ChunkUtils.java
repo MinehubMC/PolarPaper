@@ -271,28 +271,43 @@ public class ChunkUtils {
 
     public static CompletableFuture<Void> insertEmptyChunks(Plugin plugin, ServerLevel level) {
         int paddedViewDist = FeatureHooks.getViewDistance(level) + 2;
+        ChunkHolderManager chunkHolderManager = level.moonrise$getChunkTaskScheduler().chunkHolderManager;
 
-        List<CompletableFuture<Void>> futures = new ArrayList<>();
-
-        for (int x = -paddedViewDist; x <= paddedViewDist; x++) {
-            for (int z = -paddedViewDist; z <= paddedViewDist; z++) {
-                int finalX = x;
-                int finalZ = z;
-                CompletableFuture<Void> future = TaskFutures.runRegion(plugin, level.getWorld(), x, z, () -> {
-                    // Skip chunks already inserted by the loader
-                    NewChunkHolder holder = level.moonrise$getChunkTaskScheduler().chunkHolderManager.getChunkHolder(finalX, finalZ);
-                    if (holder != null && holder.getCurrentChunk() instanceof NoUnloadLevelChunk) return null;
-
-                    NoUnloadLevelChunk emptyChunk = createEmptyChunk(level, finalX, finalZ);
-                    insertChunk(level, emptyChunk);
-                    return null;
-                });
-
-                futures.add(future);
+        // Building the chunks, their heightmaps and POI is the expensive part, only the insert has to run on the
+        // chunk's region thread, which is the main thread on Paper
+        return TaskFutures.runAsync(plugin, () -> {
+            List<EmptyChunk> emptyChunks = new ArrayList<>();
+            for (int x = -paddedViewDist; x <= paddedViewDist; x++) {
+                for (int z = -paddedViewDist; z <= paddedViewDist; z++) {
+                    if (isInserted(chunkHolderManager, x, z)) continue;
+                    NoUnloadLevelChunk chunk = createEmptyChunk(level, x, z);
+                    HeightmapUtil.ensurePrimed(chunk);
+                    emptyChunks.add(new EmptyChunk(chunk, PoiUtil.buildPoiChunk(level, chunk)));
+                }
             }
-        }
+            return emptyChunks;
+        }).thenCompose(emptyChunks -> {
+            List<CompletableFuture<Void>> futures = new ArrayList<>(emptyChunks.size());
+            for (EmptyChunk emptyChunk : emptyChunks) {
+                NoUnloadLevelChunk chunk = emptyChunk.chunk();
+                futures.add(TaskFutures.runRegion(plugin, level.getWorld(), chunk.locX, chunk.locZ, () -> {
+                    // Checked again, the chunk may have been inserted since it was built
+                    if (isInserted(chunkHolderManager, chunk.locX, chunk.locZ)) return null;
+                    insertChunk(level, chunk, true, emptyChunk.poiChunk());
+                    return null;
+                }));
+            }
+            return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+        });
+    }
 
-        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+    private record EmptyChunk(NoUnloadLevelChunk chunk, PoiChunk poiChunk) {
+    }
+
+    // Skip chunks already inserted by the loader
+    private static boolean isInserted(ChunkHolderManager chunkHolderManager, int x, int z) {
+        NewChunkHolder holder = chunkHolderManager.getChunkHolder(x, z);
+        return holder != null && holder.getCurrentChunk() instanceof NoUnloadLevelChunk;
     }
 
     private static NoUnloadLevelChunk createEmptyChunk(ServerLevel level, int x, int z) {
