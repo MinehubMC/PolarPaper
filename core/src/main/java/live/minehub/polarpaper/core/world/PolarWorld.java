@@ -33,11 +33,11 @@ public class PolarWorld {
     private final Map<Long, PolarChunk> chunks = new ConcurrentHashMap<>();
 
     public PolarWorld(byte minSection, byte maxSection) {
-        this(PolarConstants.LATEST_VERSION, SharedConstants.getCurrentVersion().dataVersion().version(), minSection, maxSection, new byte[0], List.of());
+        this(PolarWriter.version(), SharedConstants.getCurrentVersion().dataVersion().version(), minSection, maxSection, new byte[0], List.of());
     }
 
     public PolarWorld(byte minSection, byte maxSection, List<PolarChunk> chunks) {
-        this(PolarConstants.LATEST_VERSION, SharedConstants.getCurrentVersion().dataVersion().version(), minSection, maxSection, new byte[0], chunks);
+        this(PolarWriter.version(), SharedConstants.getCurrentVersion().dataVersion().version(), minSection, maxSection, new byte[0], chunks);
     }
 
     public PolarWorld(

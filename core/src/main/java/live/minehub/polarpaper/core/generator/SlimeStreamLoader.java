@@ -131,7 +131,10 @@ public class SlimeStreamLoader extends PolarGenerator {
         List<CompletableFuture<Void>> futures = new ArrayList<>();
         int chunkCount = reader.readInt();
         for (int i = 0; i < chunkCount; i++) {
-            futures.add(readChunk(reader, world));
+            CompletableFuture<Void> chunk = readChunk(reader, world);
+            // The rest of a chunk that failed is left unread, so anything after it would be read from the wrong offset
+            if (chunk.isCompletedExceptionally()) return chunk;
+            futures.add(chunk);
         }
         return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
     }
@@ -275,13 +278,13 @@ public class SlimeStreamLoader extends PolarGenerator {
         SWMRNibbleArray blockLight;
         SWMRNibbleArray skyLight;
         if (hasBlockLight) {
-            blockLight = new SWMRNibbleArray(reader.readByteArray(LightUtil.LIGHT_LENGTH).clone());
+            blockLight = new SWMRNibbleArray(reader.readByteArray(LightUtil.LIGHT_LENGTH));
         } else {
             blockLight = LightUtil.getLightNibble(PolarSection.LightContent.EMPTY);
         }
 
         if (hasSkyLight) {
-            skyLight = new SWMRNibbleArray(reader.readByteArray(LightUtil.LIGHT_LENGTH).clone());
+            skyLight = new SWMRNibbleArray(reader.readByteArray(LightUtil.LIGHT_LENGTH));
         } else {
             skyLight = LightUtil.getLightNibble(PolarSection.LightContent.EMPTY);
         }

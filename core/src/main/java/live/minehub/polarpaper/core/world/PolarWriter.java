@@ -32,6 +32,16 @@ public class PolarWriter {
     private PolarWriter() {
     }
 
+    /**
+     * The format version this server writes. Servers before 26.4 have no biomes per block to store, so they stay on
+     * version 7, which older versions of Polar can still read
+     */
+    public static short version() {
+        return PolarSection.biomeEntryCount() == PaletteUtil.BIOME_BLOCKS
+                ? PolarConstants.VERSION_BLOCK_BIOMES
+                : PolarConstants.VERSION_BLOCK_BIOMES - 1;
+    }
+
     public static void write(PolarSource source, PolarWorld world, Config config) {
         write(source, world, PolarDataConverter.DEFAULT, config.compression(), config.compressionLevel());
     }
@@ -188,7 +198,7 @@ public class PolarWriter {
                         throw new IllegalArgumentException("Polar body exceeds the format's maximum supported size");
                     }
                     header.writeInt(PolarConstants.POLAR_MAGIC);
-                    header.writeShort(PolarConstants.LATEST_VERSION);
+                    header.writeShort(version());
                     header.writeVarInt(dataConverter.dataVersion());
                     header.writeByte((byte) compression.ordinal());
                     header.writeVarInt((int) contentSize);
@@ -307,7 +317,8 @@ public class PolarWriter {
         var biomePalette = section.biomePalette();
         writer.writeStringArray(biomePalette);
         if (biomePalette.length > 1) {
-            var biomeData = section.biomeData();
+            // The section may come from a file with the other resolution, the version only allows one
+            var biomeData = PaletteUtil.resizeBiomes(section.biomeData(), biomePalette.length, PolarSection.biomeEntryCount());
             writer.writeLongArray(biomeData);
         }
 

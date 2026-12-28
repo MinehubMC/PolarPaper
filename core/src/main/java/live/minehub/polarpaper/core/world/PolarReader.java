@@ -209,14 +209,14 @@ public class PolarReader {
 
         PolarSection.LightContent blockLightContent = PolarSection.LightContent.VALUES[reader.readByte()];
         if (blockLightContent == PolarSection.LightContent.PRESENT) {
-            blockLight = new SWMRNibbleArray(reader.readByteArray(LightUtil.LIGHT_LENGTH).clone());
+            blockLight = new SWMRNibbleArray(reader.readByteArray(LightUtil.LIGHT_LENGTH));
         } else {
             blockLight = LightUtil.getLightNibble(blockLightContent);
         }
 
         PolarSection.LightContent skyLightContent = PolarSection.LightContent.VALUES[reader.readByte()];
         if (skyLightContent == PolarSection.LightContent.PRESENT) {
-            skyLight = new SWMRNibbleArray(reader.readByteArray(LightUtil.LIGHT_LENGTH).clone());
+            skyLight = new SWMRNibbleArray(reader.readByteArray(LightUtil.LIGHT_LENGTH));
         } else {
             skyLight = LightUtil.getLightNibble(skyLightContent);
         }

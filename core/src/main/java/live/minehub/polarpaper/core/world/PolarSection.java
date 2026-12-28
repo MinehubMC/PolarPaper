@@ -6,6 +6,7 @@ import live.minehub.polarpaper.core.util.BlockCodec;
 import live.minehub.polarpaper.core.util.PaletteUtil;
 import net.minecraft.core.Holder;
 import net.minecraft.core.IdMap;
+import net.minecraft.core.IdMapper;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -48,6 +49,7 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
     // Creating them per section kept a copy alive in every loaded section.
     private static final Strategy<BlockState> BLOCK_STRATEGY = Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY);
     private static volatile @Nullable BiomeStrategy sharedBiomeStrategy;
+    private static final int BIOME_ENTRY_COUNT = Strategy.createForBiomes(new IdMapper<Holder<Biome>>()).entryCount();
 
     private record BiomeStrategy(Registry<Biome> registry, IdMap<Holder<Biome>> ids, Strategy<Holder<Biome>> strategy) {
     }
@@ -60,6 +62,13 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
             sharedBiomeStrategy = cached;
         }
         return cached;
+    }
+
+    /**
+     * The amount of biome entries the running server keeps per section: 64 before 26.4, 4096 from then on
+     */
+    static int biomeEntryCount() {
+        return BIOME_ENTRY_COUNT;
     }
 
     public enum LightContent {
@@ -99,8 +108,8 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
     }
 
     /**
-     * Returns the uncompressed palette data. Each int corresponds to an index in the palette.
-     * Always has a length of 256.
+     * Returns the packed palette data as it was stored, with either an entry per 4x4x4 cell (before 26.4) or per block.
+     * See {@link PaletteUtil#resizeBiomes}.
      */
     @Override
     public long[] biomeData() {
@@ -196,6 +205,8 @@ public record PolarSection(boolean empty, String[] blockPalette, long @Nullable 
         }
         int bitsPerBlockEntry = Mth.ceillog2(materialPalette.length);
 
+        long[] biomeData = this.biomeData;
+        if (biomeData != null) biomeData = PaletteUtil.resizeBiomes(biomeData, biomePalette.length, biomeStrategy.entryCount());
         int bitsPerBiomeEntry = Mth.ceillog2(biomePalette.length);
         int longBitsPerBiomeEntry = bitsPerBiomeEntry;
         if (biomeData != null) {

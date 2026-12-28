@@ -131,7 +131,10 @@ public class PolarStreamLoader extends PolarGenerator {
         int chunkCount = reader.readVarInt();
         List<NoUnloadLevelChunk> loadedChunks = new ArrayList<>(chunkCount);
         for (int i = 0; i < chunkCount; i++) {
-            futures.add(readChunk(reader, world, maxSection - minSection + 1, loadedChunks));
+            CompletableFuture<Void> chunk = readChunk(reader, world, maxSection - minSection + 1, loadedChunks);
+            // The rest of a chunk that failed is left unread, so anything after it would be read from the wrong offset
+            if (chunk.isCompletedExceptionally()) return chunk;
+            futures.add(chunk);
         }
         ServerLevel serverLevel = ((CraftWorld) world).getHandle();
         return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
