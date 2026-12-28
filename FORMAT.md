@@ -1,5 +1,5 @@
 # Polar format
-## Version 7
+## Version 8
 
 ### Types
 All numbers are big-endian.
@@ -16,7 +16,7 @@ All numbers are big-endian.
 | Name           | Type            | Notes                                                                                                         |
 |----------------|-----------------|---------------------------------------------------------------------------------------------------------------|
 | Magic Number   | int             | `Polr` (0x506F6C72)                                                                                           |
-| Version        | short           | Latest version = 7                                                                                            |
+| Version        | short           | Latest version = 8                                                                                            |
 | Data Version   | varint          | The Minecraft data version, e.g. 4671 for 1.21.11 (see [Data version](https://minecraft.wiki/w/Data_version)) |
 | Compression    | byte            | 0 = None, 1 = Zstd                                                                                            |
 | Length of data | varint          | Uncompressed length of the [world](#world) data that follows                                                  |
@@ -51,11 +51,24 @@ All numbers are big-endian.
 | Block Palette      | array[string] | Entries are in the form `minecraft:block[key1=value1,key2=value2]`                                                                |
 | Block Palette Data | array[long]   | Only present if Block Palette has more than 1 entry. Packed long array, see [Chunk format](https://minecraft.wiki/w/Chunk_format) |
 | Biome Palette      | array[string] |                                                                                                                                   |
-| Biome Palette Data | array[long]   | Only present if Biome Palette has more than 1 entry. Packed long array, see [Chunk format](https://minecraft.wiki/w/Chunk_format) |
+| Biome Palette Data | array[long]   | Only present if Biome Palette has more than 1 entry. 64 or 4096 entries, see [biome resolution](#biome-resolution). Packed long array, see [Chunk format](https://minecraft.wiki/w/Chunk_format) |
 | Block Light Type   | byte          | 0 = no lighting, 1 = all zero, 2 = all max, 3 = present after                                                                     |
 | Block Light        | byte[2048]    | Nibble array with no length prefix, only present if above = 3                                                                     |
 | Sky Light Type     | byte          | 0 = no lighting, 1 = all zero, 2 = all max, 3 = present after                                                                     |
 | Sky Light          | byte[2048]    | Nibble array with no length prefix, only present if above = 3                                                                     |
+
+<a name="biome-resolution"></a>
+#### Biome resolution
+Biome Palette Data is ordered `y, z, x` like the blocks, and its size depends on the version:
+
+- **Version 8**: a biome per block (4096 entries), as Minecraft has since 26.4.
+- **Version 7 and older**: a biome per 4x4x4 cell (64 entries).
+
+This is the only difference between 7 and 8, and matches [hollow-cube/polar](https://github.com/hollow-cube/polar).
+PolarPaper writes version 8 on 26.4 and above, and version 7 on older servers.
+
+PolarPaper 3.0.3 and older wrote 4096 entries as version 7 on 26.4. To read those files too, go by the length of the
+array: fewer than 64 longs means 64 entries, otherwise there are 4096.
 
 <a name="block-entity"></a>
 ### Block Entity
