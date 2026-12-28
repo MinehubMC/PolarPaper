@@ -17,11 +17,13 @@ Polar is a world format very similar to Slime, with the same advantages:
 
 Polar is also a single plugin and so doesn't require a Paper fork or classloaders 
 
-Polar currently supports versions 26.3 - 1.21.11, and requires minimum Java 25
+Polar currently supports versions 26.4 - 1.21.11, and requires minimum Java 25
 
 ### [Download the latest jar](https://github.com/MinehubMC/PolarPaper/releases/latest)
 
 Polar was originally developed for [Minestom](https://github.com/Minestom/Minestom)! See the Minestom library [here](https://github.com/hollow-cube/polar)
+
+Worlds can be shared between the two. Worlds saved on 26.4 and above use version 8 of the [format](FORMAT.md), which needs a PolarPaper version newer than 3.0.3, or version 1.17.0 or newer of the Minestom library.
 
 ## Large worlds
 Polar is not designed for large worlds! 
